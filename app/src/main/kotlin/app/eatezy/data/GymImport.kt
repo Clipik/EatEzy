@@ -185,7 +185,11 @@ fun parseNotes(files: List<String>): ParsedNotes {
                 val parts = line.split('+').map { it.trim() }.filter { it.isNotEmpty() }
                 val items = parts.map { p ->
                     val m = Regex("""^(\d+)(/\d+)?\s+(.*)$""").find(p)
-                    (m?.groupValues?.get(1)?.toIntOrNull() ?: 1) to (m?.groupValues?.get(3) ?: p)
+                    // "4/3 Ноги разгибания по одной": 4 on the right, 3 on the left, logged as 3 sets
+                    // (right and left together are one set).
+                    val a = m?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                    val b = m?.groupValues?.get(2)?.removePrefix("/")?.toIntOrNull()
+                    (if (b != null) minOf(a, b) else a) to (m?.groupValues?.get(3) ?: p)
                 }
                 val labels = parts.map { p -> Regex("""^\d+(/\d+)""").find(p)?.value ?: "" }
                 val list = programs.getOrPut(fi) { mutableListOf() }
@@ -304,6 +308,8 @@ data class GymImportResult(
     val conflicts: List<String>,
 )
 
+private val SIDE = Regex("""(?<!\p{L})(прав|лев)(ая|ой|ую|ый|ое)(?!\p{L})""")
+
 private fun key(name: String) = name.lowercase().replace('ё', 'е').replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
 
 /**
@@ -328,7 +334,13 @@ fun buildGymImport(
         byKey[k]?.let { return it }
         return guessExercise(name.trim().replaceFirstChar { it.uppercase() }, note).also { byKey[k] = it; newExercises += it }
     }
-    fun nameOf(header: String) = names[header] ?: localName(header)
+    fun nameOf(header: String): HeaderName {
+        val local = localName(header)
+        val ai = names[header] ?: return local
+        // "Разгибания правой ноги" is not "Ноги разгибания сидя": a header about one side keeps its side.
+        val side = SIDE.find(local.name.lowercase())?.value
+        return if (side != null && SIDE.find(ai.name.lowercase()) == null) local else ai
+    }
 
     // Sessions: one per exercise and day; the newest file wins a disagreement.
     val chosen = LinkedHashMap<Pair<String, LocalDate>, ParsedSession>()

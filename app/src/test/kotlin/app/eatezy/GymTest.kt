@@ -2,6 +2,7 @@ package app.eatezy
 
 import app.eatezy.data.Exercise
 import app.eatezy.data.GymSet
+import app.eatezy.data.HeaderName
 import app.eatezy.data.Load
 import app.eatezy.data.Program
 import app.eatezy.data.Workout
@@ -118,6 +119,31 @@ class GymTest {
         val h3 = h2 + listOf(s(82.5, 6, 5, 5))
         assertEquals(82.5, suggest(ex, h3, 1).kg)
         assertEquals(6.0, suggest(ex, h3, 1).reps)
+    }
+
+    @Test fun splitSetsCountOnce() {
+        val p = parseNotes(listOf("Тренировка Б\n4/3 Ноги разгибания сидя по одной + 2 шея\n"))
+        val items = p.programs[0]!!.single().items
+        assertEquals(3, items[0].first)
+        assertEquals(2, items[1].first)
+    }
+
+    @Test fun oneSideStaysItsOwnExercise() {
+        val text = "Ноги разгибания сидя (на каждую ногу):\n26.11.26 30кг: 12 и 11 и 12\n\nРазгибания правой ноги (памп):\n27.11.26 без веса: 20"
+        val p = parseNotes(listOf(text))
+        // The AI gave both the same name; the one-side header keeps its own.
+        val names = p.headers.associateWith { HeaderName("Разгибания ног сидя") }
+        val r = buildGymImport(p, names, emptyMap(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        assertEquals(2, r.exercises.size)
+        assertTrue(r.exercises.any { it.name == "Разгибания правой ноги" })
+    }
+
+    @Test fun extraSetHasNoRepHint() {
+        val ex = Exercise(name = "Шея", top = 20)
+        val h = listOf(listOf(GymSet(workoutId = "w", exerciseId = ex.id, idx = 0, kg = 25.0, reps = 18.0)))
+        assertEquals(19.0, suggest(ex, h, 0).reps)
+        assertEquals(25.0, suggest(ex, h, 1).kg)
+        assertEquals(null, suggest(ex, h, 1).reps)
     }
 
     @Test fun rotation() {

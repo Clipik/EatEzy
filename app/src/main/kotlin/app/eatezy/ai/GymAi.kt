@@ -24,6 +24,7 @@ Rules:
   кроссовер, тренажёр, гак), body position, grip.
 - note: details of HOW it is done that do not make it another exercise ("суммарный вес", "без учета веса платформы",
   "до 0-1 rir", "с паузой 3 сек", "без страхующего", "по одной ноге"). Copy them from the text, do not invent. Empty if none.
+- A header about one side only ("Разгибания правой ноги") is NOT the same exercise as the one for both sides: keep the side in its name.
 - For program items with alternatives ("подтягивания или тяга вертикальная", "подтягивания/тяга верхнего блока")
   return every alternative as its own name in "options".
 Answer only JSON: {"headers":{"<i>":{"name":"...","note":"..."}},"programs":{"<i>":["name", ...]}} with every index given.

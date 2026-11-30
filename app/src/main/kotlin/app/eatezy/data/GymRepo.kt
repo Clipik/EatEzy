@@ -20,7 +20,8 @@ sealed interface ImportState {
     data object Idle : ImportState
     /** [done] of [total] AI batches named. */
     data class Working(val done: Int, val total: Int) : ImportState
-    data class Review(val result: GymImportResult, val aiFailed: Boolean) : ImportState
+    /** [fresh]: the earlier import (and the programs) is replaced, not added to. */
+    data class Review(val result: GymImportResult, val aiFailed: Boolean, val fresh: Boolean = false) : ImportState
     data class Failed(val message: String) : ImportState
 }
 
@@ -47,6 +48,15 @@ data class GymData(
     }
 
     fun dateOfSet(s: GymSet): LocalDate? = dateOf[s.workoutId]
+
+    /** What stays when an import is done again: workouts logged in the app and their exercises; no programs. */
+    fun withoutImport(): GymData {
+        val kept = workouts.filter { it.source != "import" }
+        val ids = kept.map { it.id }.toSet()
+        val keptSets = sets.filter { it.workoutId in ids }
+        val used = keptSets.map { it.exerciseId }.toSet() + kept.flatMap { w -> w.plan.flatMap { it.options + listOfNotNull(it.chosen) } }
+        return GymData(exercises.filter { it.id in used }, kept, keptSets, emptyList(), notes)
+    }
 }
 
 class GymRepo(private val context: Context, private val db: Db, private val settings: Settings, private val ai: AiClient) {
@@ -144,11 +154,13 @@ class GymRepo(private val context: Context, private val db: Db, private val sett
 
     private val dir get() = File(context.filesDir, "gym_import")
     private val namesFile get() = File(dir, "names.json")
+    private val freshFile get() = File(dir, "fresh")
 
     /** Saves the texts first, so the import goes on after the app is closed or killed. */
-    fun startImport(texts: List<String>) {
+    fun startImport(texts: List<String>, fresh: Boolean = false) {
         dir.deleteRecursively(); dir.mkdirs()
         texts.forEachIndexed { i, t -> File(dir, "$i.txt").writeText(t) }
+        if (fresh) freshFile.writeText("1")
         run()
     }
 
@@ -180,7 +192,8 @@ class GymRepo(private val context: Context, private val db: Db, private val sett
         val texts = generateSequence(0) { it + 1 }.map { File(dir, "$it.txt") }.takeWhile { it.exists() }.map { it.readText() }.toList()
         val parsed = parseNotes(texts)
         var cache = runCatching { json.decodeFromString<NameCache>(namesFile.readText()) }.getOrDefault(NameCache())
-        val existing = snapshot()
+        val fresh = freshFile.exists()
+        val existing = snapshot().let { if (fresh) it.withoutImport() else it }
         val items = parsed.programs.values.flatten().flatMap { p -> p.items.map { it.second } }.distinct()
         val headers = parsed.headers.filter { parsed.kinds[it] == BlockKind.EXERCISE }
         val todoH = headers.filter { it !in cache.headers }
@@ -202,14 +215,30 @@ class GymRepo(private val context: Context, private val db: Db, private val sett
         val result = buildGymImport(
             parsed, cache.headers, cache.programs, existing.exercises, existing.workouts, existing.sets, existing.notes, weights, existing.programs,
         )
-        return ImportState.Review(result, aiFailed)
+        return ImportState.Review(result, aiFailed, fresh)
     }
 
     /** Writes the reviewed import into the app. */
     suspend fun confirmImport(): GymImportResult? {
-        val r = (_import.value as? ImportState.Review)?.result ?: return null
+        val review = _import.value as? ImportState.Review ?: return null
+        val r = review.result
         withContext(Dispatchers.IO) {
             db.runInTransactionSuspend {
+                if (review.fresh) {
+                    val all = snapshot()
+                    val kept = all.withoutImport()
+                    dao.deleteImportedSets(); dao.deleteImportedWorkouts()
+                    val keptIds = kept.exercises.map { it.id }.toSet()
+                    dao.deleteExercises(all.exercises.map { it.id }.filter { it !in keptIds })
+                    all.programs.forEach { dao.deleteProgram(it.id) }
+                    // Workouts logged in the app keep their place in the rotation: the new program of the same name.
+                    val byName = r.programs.associateBy { it.name.lowercase() }
+                    val moved = kept.workouts.mapNotNull { w ->
+                        val old = all.programs.firstOrNull { it.id == w.programId } ?: return@mapNotNull null
+                        byName[old.name.lowercase()]?.let { w.copy(programId = it.id) }
+                    }
+                    dao.putWorkouts(moved.map { it.toRow() })
+                }
                 dao.putExercises(r.exercises.map { it.toRow() })
                 dao.putPrograms(r.programs.map { it.toRow() })
                 dao.putWorkouts(r.workouts.map { it.toRow() })

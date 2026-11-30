@@ -81,6 +81,7 @@ import app.eatezy.data.suggest
 import app.eatezy.data.tonnage
 import com.composables.icons.lucide.ArrowDown
 import com.composables.icons.lucide.ArrowUp
+import com.composables.icons.lucide.ChevronLeft
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.RefreshCw
@@ -146,11 +147,12 @@ fun GymScreen() {
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     val program = programs.firstOrNull { it.id == picked } ?: next
 
+    var fresh by rememberSaveable { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
             val texts = withContext(Dispatchers.IO) { uris.mapNotNull { u -> runCatching { context.contentResolver.openInputStream(u)!!.use { it.readBytes().decodeToString() } }.getOrNull() } }
-            repo.gym.startImport(texts)
+            repo.gym.startImport(texts, fresh)
             nav.open(Route.Gym("import"))
         }
     }
@@ -261,7 +263,11 @@ fun GymScreen() {
         Panel(padding = S.s12) {
             ListRow(t("Program", "Программа"), subtitle = programs.joinToString(" → ") { it.name }.ifBlank { null }) { nav.open(Route.Gym("program")) }
             Divider()
-            ListRow(t("Import notes", "Перенести заметки"), subtitle = t("Your .txt notes, old and new; repeated days are kept once", "Ваши заметки .txt, старые и новые; повторы дней не дублируются")) { pick.launch(arrayOf("text/plain", "*/*")) }
+            ListRow(t("Import notes", "Перенести заметки"), subtitle = t("Your .txt notes, old and new; repeated days are kept once", "Ваши заметки .txt, старые и новые; повторы дней не дублируются")) { fresh = false; pick.launch(arrayOf("text/plain", "*/*")) }
+            if (d.workouts.any { it.source == "import" }) {
+                Divider()
+                ListRow(t("Import again", "Перенести заново"), subtitle = t("Replaces the earlier import and the programs; workouts logged in the app stay", "Заменит прошлый перенос и программы; тренировки из приложения останутся")) { fresh = true; pick.launch(arrayOf("text/plain", "*/*")) }
+            }
             if (d.notes.isNotEmpty()) {
                 Divider()
                 ListRow(t("Measurements & notes", "Замеры и заметки"), value = d.notes.size.toString()) { nav.open(Route.Gym("notes")) }
@@ -425,20 +431,34 @@ private fun WorkoutScreen() {
         LaunchedEffect(Unit) { nav.back() }
         return
     }
+    // A slot opened by hand with "back" (to add a set or fix one); null follows the plan.
+    var shown by rememberSaveable(w.id) { mutableStateOf<Int?>(null) }
     val sets = d.setsByWorkout[w.id].orEmpty().sortedBy { it.idx }
     val idx = current(w, sets)
+    val open = shown?.takeIf { it in w.plan.indices && it != idx }
     BackHandler { if (finishing) finishing = false else nav.back() }
-    if (finishing || idx == null) {
-        FinishScreen(w, sets, d, onBack = if (idx != null) ({ finishing = false }) else null) { note ->
+    if (finishing || (idx == null && open == null)) {
+        FinishScreen(w, sets, d, onBack = if (idx != null) ({ finishing = false }) else ({ shown = w.plan.lastIndex })) { note ->
             scope.launch { repo.gym.finish(w, note); nav.back() }
         }
         return
     }
-    SetScreen(w, idx, sets, d, onFinish = { finishing = true })
+    val index = open ?: idx!!
+    SetScreen(
+        w, index, sets, d,
+        onFinish = { finishing = true },
+        onPrev = if (index > 0) ({
+            val target = index - 1
+            val item = w.plan[target]
+            if (item.skipped) scope.launch { repo.gym.save(w.copy(plan = w.plan.toMutableList().also { it[target] = item.copy(skipped = false) })) }
+            shown = target
+        }) else null,
+        onNext = if (open != null) ({ shown = null }) else null,
+    )
 }
 
 @Composable
-private fun SetScreen(w: Workout, index: Int, sets: List<GymSet>, d: GymData, onFinish: () -> Unit) {
+private fun SetScreen(w: Workout, index: Int, sets: List<GymSet>, d: GymData, onFinish: () -> Unit, onPrev: (() -> Unit)?, onNext: (() -> Unit)?) {
     val repo = LocalRepo.current
     val scope = rememberCoroutineScope()
     val item = w.plan[index]
@@ -461,6 +481,9 @@ private fun SetScreen(w: Workout, index: Int, sets: List<GymSet>, d: GymData, on
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().imePadding().padding(horizontal = S.s18)) {
             Row(Modifier.fillMaxWidth().padding(top = S.s12), verticalAlignment = Alignment.CenterVertically) {
+                if (onPrev != null) {
+                    RoundIcon(Lucide.ChevronLeft, t("Previous exercise", "Предыдущее упражнение"), size = S.s36, bg = Color.Transparent, tint = C.text2, onClick = onPrev)
+                }
                 Text(
                     ex.name, style = T.body.copy(color = C.text2), maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).clickable { if (item.options.size > 1) sheet = "variant" },
@@ -497,13 +520,17 @@ private fun SetScreen(w: Workout, index: Int, sets: List<GymSet>, d: GymData, on
             Row(Modifier.fillMaxWidth().padding(vertical = S.s6), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextAction(t("Skip", "Пропустить")) {
                     scope.launch { repo.gym.save(w.copy(plan = w.plan.toMutableList().also { it[index] = item.copy(skipped = true) })) }
+                    onNext?.invoke()
                 }
+                if (onNext != null) TextAction(t("Next", "Дальше"), onClick = onNext)
                 TextAction(t("Finish", "Закончить"), onClick = onFinish)
             }
             PrimaryButton(t("Log", "Записать"), Modifier.fillMaxWidth().padding(bottom = S.s12)) {
                 val kg = kgText.replace(',', '.').toDoubleOrNull()
                 // An empty field means the hint was done as suggested.
                 val reps = repsText.replace(',', '.').toDoubleOrNull() ?: sug.reps
+                // No hint and nothing typed: a set with weight needs its reps.
+                if (reps == null && ex.load != Load.NONE) return@PrimaryButton
                 scope.launch {
                     repo.gym.logSet(w, ex.id, if (ex.load == Load.NONE) null else kg, ex.load == Load.BODY, reps, note)
                 }
@@ -997,6 +1024,10 @@ private fun ColumnScope.ImportReview(s: ImportState.Review, onSave: () -> Unit) 
         }
     }
     Spacer(Modifier.height(S.s18))
+    if (s.fresh) {
+        Text(t("The earlier import and the programs will be replaced by this one.", "Прошлый перенос и программы будут заменены этим."), style = T.small.copy(color = C.warn))
+        Spacer(Modifier.height(S.s6))
+    }
     PrimaryButton(t("Save", "Сохранить"), Modifier.fillMaxWidth(), onClick = onSave)
     Spacer(Modifier.height(S.s6))
     GhostButton(t("Cancel", "Отменить"), Modifier.fillMaxWidth()) { repo.gym.discardImport() }

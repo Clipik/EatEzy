@@ -155,7 +155,9 @@ data class Suggestion(val kg: Double?, val body: Boolean, val reps: Double?)
 fun suggest(ex: Exercise, history: List<List<GymSet>>, setIndex: Int): Suggestion {
     val last = history.lastOrNull()?.sortedBy { it.idx }.orEmpty()
     if (last.isEmpty()) return Suggestion(null, ex.load == Load.BODY, null)
-    val prev = last.getOrNull(setIndex) ?: last.last()
+    // A set more than last time (the plan grew from 1 set to 2) has nothing to add a rep to:
+    // the weight is offered, the reps are left to the user, so 1 × 12 is not read as 2 × 12.
+    val prev = last.getOrNull(setIndex) ?: return last.last().let { Suggestion(it.kg, it.body, null) }
     val topKg = last.mapNotNull { it.kg }.maxOrNull()
     val atTop = last.filter { it.kg == topKg }
     val allTop = ex.load != Load.NONE && atTop.isNotEmpty() && last.size >= 2 &&

@@ -237,6 +237,9 @@ interface GymDao {
     @Query("DELETE FROM gym_sets WHERE workoutId = :id") suspend fun deleteSetsOf(id: String)
     @Query("DELETE FROM gym_workouts WHERE id = :id") suspend fun deleteWorkout(id: String)
     @Query("DELETE FROM gym_programs WHERE id = :id") suspend fun deleteProgram(id: String)
+    @Query("DELETE FROM gym_sets WHERE workoutId IN (SELECT id FROM gym_workouts WHERE source = 'import')") suspend fun deleteImportedSets()
+    @Query("DELETE FROM gym_workouts WHERE source = 'import'") suspend fun deleteImportedWorkouts()
+    @Query("DELETE FROM gym_exercises WHERE id IN (:ids)") suspend fun deleteExercises(ids: List<String>)
 
     @Query("DELETE FROM gym_exercises") suspend fun clearExercises()
     @Query("DELETE FROM gym_workouts") suspend fun clearWorkouts()
