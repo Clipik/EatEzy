@@ -232,7 +232,12 @@ class Repository(private val context: Context, val db: Db, val settings: Setting
     /** The "Good morning" dialog to show, if any. */
     val wakePrompt: StateFlow<SleepPrompt?> = _wakePrompt
 
-    suspend fun saveSleep(e: SleepEntry) { db.sleep().put(e.toRow()); sleepChanged() }
+    /** One night per morning: a night saved for a morning that already has one replaces it. */
+    suspend fun saveSleep(e: SleepEntry) {
+        sleepOnce().filter { it.id != e.id && it.date == e.date }.forEach { db.sleep().delete(it.id) }
+        db.sleep().put(e.toRow())
+        sleepChanged()
+    }
     suspend fun deleteSleep(id: String) { db.sleep().delete(id); sleepChanged() }
 
     /** "Going to sleep": opens the night (an open one is moved to the new time). */
@@ -435,7 +440,7 @@ ${days.ifEmpty { "empty" }}
             generateSequence(from) { it.plusDays(1) }.takeWhile { !it.isAfter(today) }.associateWith { health.day(it) }
         } else emptyMap()
         val weights = db.weights().allOnce().map { WeightEntry(it.id, LocalDate.parse(it.date), it.kg) }
-        return aiReport(from, today, entries, weights, activity, prefs, language(prefs) == "ru", healthOn = healthOn, sleep = sleepOnce())
+        return aiReport(from, today, entries, weights, activity, prefs, language(prefs) == "ru", healthOn = healthOn, sleep = sleepOnce(), gym = gym.all())
     }
 
     /** Sends the whole diary (food, weight, sleep, workouts) as a .json file to the Telegram channel. */

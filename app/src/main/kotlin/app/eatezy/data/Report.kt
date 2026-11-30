@@ -3,7 +3,6 @@ package app.eatezy.data
 import app.eatezy.health.DayActivity
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
 /** How far back an export or report goes; null days means everything. */
@@ -31,6 +30,7 @@ fun aiReport(
     now: LocalDateTime = LocalDateTime.now(),
     healthOn: Boolean = activity.isNotEmpty(),
     sleep: List<SleepEntry> = emptyList(),
+    gym: GymData? = null,
 ): String {
     fun tr(en: String, r: String) = if (ru) r else en
     fun name(key: String) = Nutrients[key]?.let { if (ru) it.ru else it.en } ?: key
@@ -51,8 +51,41 @@ fun aiReport(
     val avg = avgBase.values.fold(Totals()) { a, t -> a + t } / avgBase.size
     val nights = sleep.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }.sortedBy { it.date }
     val nightsByDay = nights.groupBy { it.date }
-    fun nightLine(n: SleepEntry) = "${n.bed?.toLocalTime()?.toString()?.take(5) ?: "?"} → ${n.wake?.toLocalTime()?.toString()?.take(5) ?: "?"}" +
-        (n.minutes?.let { " (${it.hm()})" } ?: "") + if (n.source == "usual") " " + tr("[bedtime = usual, not marked]", "[отбой = обычный, не отмечен]") else ""
+    fun dur(m: Long) = if (m % 60 == 0L) "${m / 60} " + tr("h", "ч") else "${m / 60} " + tr("h", "ч") + " ${m % 60} " + tr("min", "мин")
+    fun clock(t: LocalDateTime?) = t?.toLocalTime()?.toString()?.take(5)
+    fun nightLine(n: SleepEntry) = buildString {
+        append(tr("bed", "отбой") + " " + (clock(n.bed) ?: "?"))
+        if (n.source == "usual") append(" " + tr("(usual time, not marked)", "(обычное время, не отмечено)"))
+        append(", " + tr("woke up", "подъём") + " " + (clock(n.wake) ?: tr("not yet", "ещё нет")))
+        n.minutes?.let { append(", " + tr("slept", "спал") + " " + dur(it)) }
+    }
+    val workouts = gym?.workouts.orEmpty().filter { !it.date.isBefore(from) && !it.date.isAfter(to) }
+        .sortedWith(compareBy({ it.date }, { it.start ?: 0L }))
+    val workoutsByDay = workouts.groupBy { it.date }
+    val setsByWorkout = gym?.sets.orEmpty().groupBy { it.workoutId }
+    fun timeOf(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalTime().toString().take(5)
+    fun workoutLines(w: Workout): List<String> {
+        val sets = setsByWorkout[w.id].orEmpty()
+        val head = buildString {
+            append("- " + tr("Workout", "Тренировка") + ": " + w.title.ifBlank { tr("untitled", "без названия") })
+            if (w.start != null) {
+                append(", ${timeOf(w.start)}–" + (w.end?.let { timeOf(it) } ?: tr("not finished", "не закончена")))
+                if (w.end != null) append(" (" + dur((w.end - w.start) / 60_000) + ")")
+            }
+            append(", " + tr("sets", "подходов") + " ${sets.size}")
+            val t = tonnage(sets, bodyWeightOn(w.date, weights))
+            if (t > 0) append(", " + tr("tonnage", "тоннаж") + " ${t.fmt(0)} kg")
+        }
+        val body = sets.groupBy { it.exerciseId }.entries.sortedBy { (_, l) -> l.minOf { it.idx } }.map { (id, l) ->
+            val ex = gym?.exercise?.get(id)
+            val note = w.notes[id]?.takeIf { it.isNotBlank() }?.let { " — " + tr("note", "заметка") + ": " + it.trim().replace('\n', ' ') } ?: ""
+            "  - ${ex?.name ?: id}: ${formatSetsShort(l)}$note"
+        }
+        val skipped = w.plan.filter { it.skipped }.mapNotNull { it.exerciseId?.let { id -> gym?.exercise?.get(id)?.name ?: id } }
+        return listOf(head) + body +
+            (if (skipped.isNotEmpty()) listOf("  - " + tr("skipped", "пропущено") + ": " + skipped.joinToString(", ")) else emptyList()) +
+            (if (w.note.isNotBlank()) listOf("  - " + tr("note", "заметка") + ": " + w.note.trim().replace('\n', ' ')) else emptyList())
+    }
     val keys = ok.flatMap { it.nutrients.keys }.toSet().let { s -> Nutrients.all.map { it.key }.filter { it in s } }
 
     return buildString {
@@ -128,6 +161,10 @@ fun aiReport(
             averageClock(wakes)?.let { append(", " + tr("wake-up", "подъём") + " ~${it.toString().take(5)} (±${clockSpread(wakes)} " + tr("min", "мин") + ")") }
             appendLine()
         } else appendLine("- " + tr("Sleep: not logged in this period", "Сон: за период не записан"))
+        if (gym != null) {
+            if (workouts.isEmpty()) appendLine("- " + tr("Workouts: none logged in this period", "Тренировки: за период не записаны"))
+            else appendLine("- " + tr("Workouts", "Тренировки") + ": ${workouts.size} (" + workouts.joinToString(", ") { "${it.date}" + if (it.title.isNotBlank()) " ${it.title}" else "" } + ")")
+        }
         val inPeriod = weights.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }.sortedBy { it.date }
         val before = weights.filter { it.date.isBefore(from) }.maxByOrNull { it.date }
         if (inPeriod.isNotEmpty()) {
@@ -147,6 +184,7 @@ fun aiReport(
 
         appendLine("## " + tr("Days", "По дням"))
         appendLine(tr("Sleep of a day is the night that ended that morning; bed and wake times are approximate.", "Сон дня — ночь, закончившаяся утром этого дня; время отбоя и подъёма примерное."))
+        if (workouts.isNotEmpty()) appendLine(tr("Sets are written as weight × reps of each set (kg, decimal comma; \"св\" = body weight, \"св+10\" = body weight plus 10 kg, \"✓\" = done, reps not counted).", "Подходы записаны как вес × повторы каждого подхода (кг; «св» — свой вес, «св+10» — свой вес плюс 10 кг, «✓» — выполнено без счёта повторов)."))
         for (d in allDays.reversed()) {
             val list = byDay[d].orEmpty().sortedBy { it.time }
             val a = act[d]
@@ -160,6 +198,7 @@ fun aiReport(
                 appendLine("- " + tr("Eaten", "Съедено") + ": ${t.kcal.fmt(0)} kcal (${pct(t.kcal, g.kcal)}), P ${t.protein.fmt(1)} g, C ${t.carbs.fmt(1)} g, F ${t.fat.fmt(1)} g")
             }
             for (n in nightsByDay[d].orEmpty()) appendLine("- " + tr("Sleep", "Сон") + ": " + nightLine(n))
+            for (w in workoutsByDay[d].orEmpty()) workoutLines(w).forEach { appendLine(it) }
             if (a != null) {
                 append("- " + tr("Steps", "Шаги") + ": ${a.steps}")
                 if (a.burnedKcal > 0) {
@@ -188,13 +227,6 @@ fun aiReport(
             }
         }
     }.trimEnd() + "\n"
-}
-
-/** Spread of clock times in minutes (standard deviation around midnight). */
-private fun clockSpread(times: List<LocalTime>): Long {
-    val m = times.map { (((it.toSecondOfDay() / 60) - 720 + 1440) % 1440).toDouble() }
-    val avg = m.average()
-    return kotlin.math.sqrt(m.sumOf { (it - avg) * (it - avg) } / m.size).toLong()
 }
 
 private fun pct(v: Double, target: Double) = if (target > 0) "${(v / target * 100).fmt(0)}%" else "—"

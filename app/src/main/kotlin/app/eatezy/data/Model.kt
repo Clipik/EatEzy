@@ -180,9 +180,26 @@ data class SleepEntry(
 /** 7 h 35 min → "7:35". */
 fun Long.hm(): String = "${this / 60}:${(this % 60).toString().padStart(2, '0')}"
 
-/** Bed/wake times averaged around midnight: minutes after noon, so 23:30 and 00:30 average to 00:00. */
+/**
+ * Average clock time on the 24-hour circle, so 23:30 and 00:30 average to 00:00 and
+ * 11:30 and 12:30 to 12:00 (a plain average breaks at whichever hour the day is cut).
+ */
 fun averageClock(times: List<LocalTime>): LocalTime? {
     if (times.isEmpty()) return null
-    val avg = times.map { ((it.toSecondOfDay() / 60) - 720 + 1440) % 1440 }.average().toLong()
-    return LocalTime.ofSecondOfDay(((avg + 720) % 1440) * 60)
+    return LocalTime.ofSecondOfDay(circularMeanMinutes(times) * 60)
+}
+
+/** Mean of clock times in minutes after midnight, 0..1439, taken on the circle. */
+internal fun circularMeanMinutes(times: List<LocalTime>): Long {
+    val a = times.map { it.toSecondOfDay() / 60.0 / 1440 * 2 * Math.PI }
+    val ang = kotlin.math.atan2(a.sumOf { kotlin.math.sin(it) }, a.sumOf { kotlin.math.cos(it) })
+    return ((Math.round(ang / (2 * Math.PI) * 1440) % 1440) + 1440) % 1440
+}
+
+/** Spread of clock times in minutes: standard deviation of the distances to their circular mean. */
+fun clockSpread(times: List<LocalTime>): Long {
+    if (times.isEmpty()) return 0
+    val mean = circularMeanMinutes(times)
+    val d = times.map { t -> (((t.toSecondOfDay() / 60 - mean) % 1440 + 1440 + 720) % 1440 - 720).toDouble() }
+    return kotlin.math.sqrt(d.sumOf { it * it } / d.size).toLong()
 }

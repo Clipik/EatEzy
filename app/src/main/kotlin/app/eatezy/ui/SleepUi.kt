@@ -199,7 +199,7 @@ fun BedDialog(onDismiss: () -> Unit, onSave: (LocalDateTime) -> Unit) {
 /** A night typed in by hand or edited: the morning it ended, bedtime and wake-up. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SleepEditDialog(entry: SleepEntry?, usual: LocalTime?, onDismiss: () -> Unit, onDelete: (() -> Unit)?, onSave: (SleepEntry) -> Unit, lastDay: LocalDate = LocalDate.now(), usualWakeT: LocalTime? = null) {
+fun SleepEditDialog(entry: SleepEntry?, usual: LocalTime?, onDismiss: () -> Unit, onDelete: (() -> Unit)?, onSave: (SleepEntry) -> Unit, lastDay: LocalDate = LocalDate.now(), usualWakeT: LocalTime? = null, logged: Set<LocalDate> = emptySet()) {
     val today = LocalDate.now()
     // A new night defaults to the last one that is over: at 2 am that is the night that ended yesterday.
     var morning by remember { mutableStateOf(entry?.date ?: lastDay) }
@@ -227,6 +227,10 @@ fun SleepEditDialog(entry: SleepEntry?, usual: LocalTime?, onDismiss: () -> Unit
                 if (hasWake) Duration.between(bed, wake).toMinutes().takeIf { it > 0 }?.let {
                     Text(t("Sleep ≈ ${it.hm()}", "Сон ≈ ${it.hm()}"), style = T.small)
                 }
+                if (morning != entry?.date && morning in logged) Text(
+                    t("A night ending on ${morning.format(DM)} is already logged: saving replaces it.", "Ночь на ${morning.format(DM)} уже записана: сохранение заменит её."),
+                    style = T.small.copy(color = C.accent),
+                )
                 if (future) Text(t("This time has not come yet: pick another day or time.", "Это время ещё не наступило: выберите другой день или время."), style = T.small.copy(color = C.accent))
                 if (onDelete != null) Text(
                     t("Delete", "Удалить"), style = T.body.copy(color = C.accent),
@@ -357,12 +361,12 @@ fun SleepPanel(days: Int) {
         }
     }
     val usual = usualBed(nights)
-    if (adding) SleepEditDialog(null, usual, { adding = false }, null, { e -> adding = false; scope.launch { repo.saveSleep(e) } }, today, usualWake(nights))
+    if (adding) SleepEditDialog(null, usual, { adding = false }, null, { e -> adding = false; scope.launch { repo.saveSleep(e) } }, today, usualWake(nights), nights.map { it.date }.toSet())
     editing?.let { e ->
         androidx.compose.runtime.key(e.id) {
             SleepEditDialog(e, usual, { editing = null }, { editing = null; scope.launch { repo.deleteSleep(e.id) } }, onSave = { n ->
                 editing = null; scope.launch { repo.saveSleep(n) }
-            })
+            }, logged = nights.map { it.date }.toSet())
         }
     }
 }

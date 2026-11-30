@@ -26,6 +26,28 @@ class SleepTest {
     @Test fun averagesAroundMidnight() {
         assertEquals(LocalTime.of(0, 0), averageClock(listOf(LocalTime.of(23, 30), LocalTime.of(0, 30))))
         assertEquals(LocalTime.of(7, 30), averageClock(listOf(LocalTime.of(7, 0), LocalTime.of(8, 0))))
+        // Wake-ups around noon: 11:05, 12:06 and 10:30 ×4 used to average to 06:51.
+        val wakes = listOf("11:05", "12:06", "10:30", "10:30", "10:30", "10:30").map(LocalTime::parse)
+        assertEquals(LocalTime.of(10, 52), averageClock(wakes))
+        assertTrue(app.eatezy.data.clockSpread(wakes) < 40)
+        assertEquals(30L, app.eatezy.data.clockSpread(listOf(LocalTime.of(23, 30), LocalTime.of(0, 30))))
+    }
+
+    @Test fun reportHasWorkouts() {
+        val ex = app.eatezy.data.Exercise(id = "bench", name = "Жим лёжа")
+        val start = LocalDateTime.of(2026, 11, 27, 18, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val w = app.eatezy.data.Workout(id = "w1", date = LocalDate.of(2026, 11, 27), title = "Фулбади А", start = start, end = start + 75 * 60_000)
+        val sets = listOf(80.0 to 7.0, 80.0 to 6.0, 60.0 to 12.0).mapIndexed { i, (kg, r) ->
+            app.eatezy.data.GymSet(workoutId = "w1", exerciseId = "bench", idx = i, kg = kg, reps = r)
+        }
+        val r = app.eatezy.data.aiReport(
+            LocalDate.of(2026, 11, 26), LocalDate.of(2026, 11, 27), emptyList(), emptyList(), emptyMap(),
+            app.eatezy.data.Prefs(), ru = true, now = LocalDateTime.of(2026, 11, 27, 20, 0),
+            gym = app.eatezy.data.GymData(exercises = listOf(ex), workouts = listOf(w), sets = sets),
+        )
+        assertTrue(r, r.contains("Тренировки: 1 (2026-11-27 Фулбади А)"))
+        assertTrue(r, r.contains("- Тренировка: Фулбади А, 18:00–19:15 (1 ч 15 мин), подходов 3"))
+        assertTrue(r, r.contains("  - Жим лёжа: 80 × 7·6; 60 × 12"))
     }
 
     @Test fun nightBelongsToWakeDay() {
@@ -69,7 +91,7 @@ class SleepTest {
             LocalDate.of(2026, 11, 26), LocalDate.of(2026, 11, 27), emptyList(), emptyList(), emptyMap(),
             app.eatezy.data.Prefs(), ru = true, now = LocalDateTime.of(2026, 11, 27, 20, 0), sleep = listOf(n),
         )
-        assertTrue(r, r.contains("Сон: 23:40 → 07:55 (8:15)"))
+        assertTrue(r, r.contains("Сон: отбой 23:40, подъём 07:55, спал 8 ч 15 мин"))
         assertTrue(r, r.contains("записано ночей 1"))
     }
 
