@@ -431,6 +431,7 @@ ${days.ifEmpty { "empty" }}
 
     /** Markdown report of the period for an AI chat: foods, nutrients, steps, burned calories, weight. */
     suspend fun report(period: Period): String {
+        val options = settings.now().report
         val prefs = settings.now()
         val today = LocalDate.now()
         val from = period.from(today, firstDate())
@@ -440,7 +441,7 @@ ${days.ifEmpty { "empty" }}
             generateSequence(from) { it.plusDays(1) }.takeWhile { !it.isAfter(today) }.associateWith { health.day(it) }
         } else emptyMap()
         val weights = db.weights().allOnce().map { WeightEntry(it.id, LocalDate.parse(it.date), it.kg) }
-        return aiReport(from, today, entries, weights, activity, prefs, language(prefs) == "ru", healthOn = healthOn, sleep = sleepOnce(), gym = gym.all())
+        return aiReport(from, today, entries, weights, activity, prefs, language(prefs) == "ru", healthOn = healthOn, sleep = sleepOnce(), gym = gym.all(), options = options)
     }
 
     /** Sends the whole diary (food, weight, sleep, workouts) as a .json file to the Telegram channel. */

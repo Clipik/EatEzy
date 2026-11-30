@@ -55,12 +55,14 @@ import app.eatezy.data.Prefs
 import app.eatezy.data.computeTargets
 import app.eatezy.data.fmt
 import app.eatezy.data.json
+import com.composables.icons.lucide.Apple
 import com.composables.icons.lucide.ArrowDown
 import com.composables.icons.lucide.ArrowUp
 import com.composables.icons.lucide.Bot
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Download
+import com.composables.icons.lucide.Dumbbell
 import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.HeartPulse
 import com.composables.icons.lucide.LayoutGrid
@@ -541,6 +543,37 @@ private fun DataPage() {
         for (p in app.eatezy.data.Period.entries) Chip(periodLabel(p), period == p, { period = p })
     }
     Spacer(Modifier.height(S.s12))
+    val reportPrefs by repo.settings.prefs.collectAsState(initial = null)
+    reportPrefs?.report?.let { o ->
+        SectionTitle(t("What goes into the report", "Что включить в отчёт"))
+        Panel(padding = S.s12) {
+            val rows = listOf(
+                Triple(t("Nutrients of each food", "Нутриенты каждого блюда"), t("Day totals stay", "Итоги за день остаются"), o.foodNutrients),
+                Triple(t("Sleep", "Сон"), null, o.sleep),
+                Triple(t("Workouts", "Тренировки"), null, o.workouts),
+            )
+            rows.forEachIndexed { i, (label, sub, on) ->
+                if (i > 0) Divider()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        ListRow(label, when (i) { 0 -> Lucide.Apple; 1 -> Lucide.Moon; else -> Lucide.Dumbbell }, subtitle = sub, chevron = false)
+                    }
+                    Switch(
+                        on,
+                        { v ->
+                            scope.launch {
+                                repo.settings.update {
+                                    it.copy(report = when (i) { 0 -> it.report.copy(foodNutrients = v); 1 -> it.report.copy(sleep = v); else -> it.report.copy(workouts = v) })
+                                }
+                            }
+                        },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.accent, uncheckedTrackColor = C.surface2, uncheckedBorderColor = C.line),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(S.s12))
+    }
     Panel(padding = S.s12) {
         ListRow(t("Copy report for AI", "Скопировать отчёт для ИИ"), Lucide.Copy, subtitle = t("Foods, nutrients, steps, sleep, weight as text, to paste into a chat", "Еда, нутриенты, шаги, сон, вес текстом — вставить в чат с нейросетью")) {
             busy = true
@@ -622,6 +655,7 @@ private fun DataPage() {
 
 private fun periodLabel(p: app.eatezy.data.Period) = when (p) {
     app.eatezy.data.Period.DAY -> t("Today", "Сегодня")
+    app.eatezy.data.Period.THREE_DAYS -> t("3 days", "3 дня")
     app.eatezy.data.Period.WEEK -> t("7 days", "7 дней")
     app.eatezy.data.Period.MONTH -> t("30 days", "30 дней")
     app.eatezy.data.Period.QUARTER -> t("90 days", "90 дней")

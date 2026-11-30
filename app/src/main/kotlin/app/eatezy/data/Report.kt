@@ -7,12 +7,21 @@ import java.time.temporal.ChronoUnit
 
 /** How far back an export or report goes; null days means everything. */
 enum class Period(val days: Int?) {
-    DAY(1), WEEK(7), MONTH(30), QUARTER(90), ALL(null);
+    DAY(1), THREE_DAYS(3), WEEK(7), MONTH(30), QUARTER(90), ALL(null);
 
     /** First day of the period that ends [today], or [first] (the first diary day) for all time. */
     fun from(today: LocalDate, first: LocalDate?): LocalDate =
         days?.let { today.minusDays(it - 1L) } ?: first?.takeIf { it.isBefore(today) } ?: today
 }
+
+/** What goes into the AI report besides the food itself; kept in the settings. */
+@kotlinx.serialization.Serializable
+data class ReportOptions(
+    /** Nutrients of every food (the day totals stay). */
+    val foodNutrients: Boolean = true,
+    val sleep: Boolean = true,
+    val workouts: Boolean = true,
+)
 
 /**
  * A plain-text (Markdown) report of [from]..[to] meant to be pasted into an AI chat:
@@ -31,6 +40,7 @@ fun aiReport(
     healthOn: Boolean = activity.isNotEmpty(),
     sleep: List<SleepEntry> = emptyList(),
     gym: GymData? = null,
+    options: ReportOptions = ReportOptions(),
 ): String {
     fun tr(en: String, r: String) = if (ru) r else en
     fun name(key: String) = Nutrients[key]?.let { if (ru) it.ru else it.en } ?: key
@@ -49,7 +59,7 @@ fun aiReport(
     val fullDays = totals.filterKeys { it != today }
     val avgBase = fullDays.ifEmpty { totals }
     val avg = avgBase.values.fold(Totals()) { a, t -> a + t } / avgBase.size
-    val nights = sleep.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }.sortedBy { it.date }
+    val nights = sleep.filter { options.sleep }.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }.sortedBy { it.date }
     val nightsByDay = nights.groupBy { it.date }
     fun dur(m: Long) = if (m % 60 == 0L) "${m / 60} " + tr("h", "ч") else "${m / 60} " + tr("h", "ч") + " ${m % 60} " + tr("min", "мин")
     fun clock(t: LocalDateTime?) = t?.toLocalTime()?.toString()?.take(5)
@@ -59,7 +69,7 @@ fun aiReport(
         append(", " + tr("woke up", "подъём") + " " + (clock(n.wake) ?: tr("not yet", "ещё нет")))
         n.minutes?.let { append(", " + tr("slept", "спал") + " " + dur(it)) }
     }
-    val workouts = gym?.workouts.orEmpty().filter { !it.date.isBefore(from) && !it.date.isAfter(to) }
+    val workouts = gym?.takeIf { options.workouts }?.workouts.orEmpty().filter { !it.date.isBefore(from) && !it.date.isAfter(to) }
         .sortedWith(compareBy({ it.date }, { it.start ?: 0L }))
     val workoutsByDay = workouts.groupBy { it.date }
     val setsByWorkout = gym?.sets.orEmpty().groupBy { it.workoutId }
@@ -151,7 +161,8 @@ fun aiReport(
             appendLine("- " + tr("Steps and burned calories", "Шаги и сожжённые калории") + ": " +
                 if (healthOn) tr("no data for this period", "нет данных за период") else tr("Health Connect is off", "Health Connect выключен"))
         }
-        if (nights.isNotEmpty()) {
+        if (!options.sleep) Unit
+        else if (nights.isNotEmpty()) {
             val mins = nights.mapNotNull { it.minutes }
             val beds = nights.mapNotNull { it.bed?.toLocalTime() }
             val wakes = nights.mapNotNull { it.wake?.toLocalTime() }
@@ -161,7 +172,7 @@ fun aiReport(
             averageClock(wakes)?.let { append(", " + tr("wake-up", "подъём") + " ~${it.toString().take(5)} (±${clockSpread(wakes)} " + tr("min", "мин") + ")") }
             appendLine()
         } else appendLine("- " + tr("Sleep: not logged in this period", "Сон: за период не записан"))
-        if (gym != null) {
+        if (gym != null && options.workouts) {
             if (workouts.isEmpty()) appendLine("- " + tr("Workouts: none logged in this period", "Тренировки: за период не записаны"))
             else appendLine("- " + tr("Workouts", "Тренировки") + ": ${workouts.size} (" + workouts.joinToString(", ") { "${it.date}" + if (it.title.isNotBlank()) " ${it.title}" else "" } + ")")
         }
@@ -183,7 +194,7 @@ fun aiReport(
         }
 
         appendLine("## " + tr("Days", "По дням"))
-        appendLine(tr("Sleep of a day is the night that ended that morning; bed and wake times are approximate.", "Сон дня — ночь, закончившаяся утром этого дня; время отбоя и подъёма примерное."))
+        if (options.sleep) appendLine(tr("Sleep of a day is the night that ended that morning; bed and wake times are approximate.", "Сон дня — ночь, закончившаяся утром этого дня; время отбоя и подъёма примерное."))
         if (workouts.isNotEmpty()) appendLine(tr("Sets are written as weight × reps of each set (kg, decimal comma; \"св\" = body weight, \"св+10\" = body weight plus 10 kg, \"✓\" = done, reps not counted).", "Подходы записаны как вес × повторы каждого подхода (кг; «св» — свой вес, «св+10» — свой вес плюс 10 кг, «✓» — выполнено без счёта повторов)."))
         for (d in allDays.reversed()) {
             val list = byDay[d].orEmpty().sortedBy { it.time }
@@ -221,7 +232,7 @@ fun aiReport(
                 if (e.ingredients.size > 1 || (e.ingredients.size == 1 && !e.ingredients[0].name.equals(e.name, true))) {
                     for (i in e.ingredients) appendLine("    - ${i.name} ${i.grams.fmt(0)} g: ${i.kcal.fmt(0)} kcal, P ${i.protein.fmt(1)}, C ${i.carbs.fmt(1)}, F ${i.fat.fmt(1)}")
                 }
-                e.nutrients.filterValues { it > 0 }.takeIf { it.isNotEmpty() }?.let { n ->
+                if (options.foodNutrients) e.nutrients.filterValues { it > 0 }.takeIf { it.isNotEmpty() }?.let { n ->
                     appendLine("    " + tr("nutrients", "нутриенты") + ": " + keys.filter { it in n }.joinToString(", ") { "${name(it)} ${num(n[it]!!)} ${unit(it)}" })
                 }
             }

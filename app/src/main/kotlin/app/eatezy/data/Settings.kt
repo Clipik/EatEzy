@@ -91,6 +91,8 @@ data class Prefs(
     val telegramChat: String = "",
     /** When the last backup went out, epoch ms. */
     val telegramLast: Long = 0,
+    /** Which parts the AI report includes. */
+    val report: ReportOptions = ReportOptions(),
 ) {
     /** Targets in effect: manual ones, or computed from the profile. */
     val goals: Targets get() = if (targets.manual) targets else computeTargets(profile, targets)

@@ -50,6 +50,27 @@ class SleepTest {
         assertTrue(r, r.contains("  - Жим лёжа: 80 × 7·6; 60 × 12"))
     }
 
+    @Test fun reportOptionsLeaveOutParts() {
+        val n = night(27, "23:40", "07:55")
+        val w = app.eatezy.data.Workout(id = "w1", date = LocalDate.of(2026, 11, 27), title = "Фулбади А")
+        val food = app.eatezy.data.FoodEntry(
+            date = LocalDate.of(2026, 11, 27), time = LocalTime.of(12, 0), meal = app.eatezy.data.Meal.LUNCH,
+            name = "Скумбрия", grams = 155.0, kcal = 237.0, protein = 23.7, carbs = 7.3, fat = 12.8,
+            nutrients = mapOf("fiber_g" to 0.9),
+        )
+        fun report(o: app.eatezy.data.ReportOptions) = app.eatezy.data.aiReport(
+            LocalDate.of(2026, 11, 25), LocalDate.of(2026, 11, 27), listOf(food), emptyList(), emptyMap(),
+            app.eatezy.data.Prefs(), ru = true, now = LocalDateTime.of(2026, 11, 27, 20, 0), sleep = listOf(n),
+            gym = app.eatezy.data.GymData(workouts = listOf(w)), options = o,
+        )
+        val all = report(app.eatezy.data.ReportOptions())
+        assertTrue(all, all.contains("Сон: отбой") && all.contains("Тренировка: Фулбади А") && all.contains("    нутриенты: "))
+        val bare = report(app.eatezy.data.ReportOptions(foodNutrients = false, sleep = false, workouts = false))
+        assertTrue(bare, !bare.contains("Сон") && !bare.contains("Тренировк") && !bare.contains("    нутриенты: "))
+        assertTrue(bare, bare.contains("- Нутриенты: "))
+        assertEquals(LocalDate.of(2026, 11, 26), app.eatezy.data.Period.THREE_DAYS.from(LocalDate.of(2026, 11, 28), null))
+    }
+
     @Test fun nightBelongsToWakeDay() {
         val n = night(28, "23:40", "07:55")
         assertEquals(LocalDate.of(2026, 11, 28), n.date)
