@@ -90,9 +90,9 @@ class GymRepo(private val context: Context, private val db: Db, private val sett
 
     suspend fun save(w: Workout) = dao.putWorkouts(listOf(w.toRow()))
 
-    suspend fun logSet(w: Workout, exerciseId: String, kg: Double?, body: Boolean, reps: Double?, note: String) {
+    suspend fun logSet(w: Workout, slot: Int, exerciseId: String, kg: Double?, body: Boolean, reps: Double?, note: String) {
         val idx = (dao.setsOnce().filter { it.workoutId == w.id }.maxOfOrNull { it.idx } ?: -1) + 1
-        dao.putSets(listOf(GymSet(workoutId = w.id, exerciseId = exerciseId, idx = idx, kg = kg, body = body, reps = reps, note = note.trim(), at = System.currentTimeMillis()).toRow()))
+        dao.putSets(listOf(GymSet(workoutId = w.id, exerciseId = exerciseId, idx = idx, kg = kg, body = body, reps = reps, note = note.trim(), at = System.currentTimeMillis(), slot = slot).toRow()))
     }
 
     suspend fun deleteSet(id: String) = dao.deleteSet(id)

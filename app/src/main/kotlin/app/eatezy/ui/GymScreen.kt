@@ -67,7 +67,12 @@ import app.eatezy.data.PlanItem
 import app.eatezy.data.Program
 import app.eatezy.data.WeightEntry
 import app.eatezy.data.Workout
+import app.eatezy.data.alternates
 import app.eatezy.data.averageRestSec
+import app.eatezy.data.comparable
+import app.eatezy.data.currentSlot
+import app.eatezy.data.doneBefore
+import app.eatezy.data.slotSets
 import app.eatezy.data.bestE1rm
 import app.eatezy.data.bodyWeightOn
 import app.eatezy.data.clock
@@ -411,12 +416,6 @@ fun GymRoute(page: String, arg: String) {
     }
 }
 
-/** Slot of the plan that is going on, with how many of its sets are done. */
-private fun current(w: Workout, sets: List<GymSet>): Int? = w.plan.indices.firstOrNull { i ->
-    val item = w.plan[i]
-    !item.skipped && sets.count { it.exerciseId == item.exerciseId } < item.sets
-}
-
 @Composable
 private fun WorkoutScreen() {
     val repo = LocalRepo.current
@@ -434,8 +433,10 @@ private fun WorkoutScreen() {
     // A slot opened by hand with "back" (to add a set or fix one); null follows the plan.
     var shown by rememberSaveable(w.id) { mutableStateOf<Int?>(null) }
     val sets = d.setsByWorkout[w.id].orEmpty().sortedBy { it.idx }
-    val idx = current(w, sets)
+    val idx = currentSlot(w, sets)
     val open = shown?.takeIf { it in w.plan.indices && it != idx }
+    // Once the plan reaches the opened slot, the plan leads again: the slot must not stay pinned after it is done.
+    LaunchedEffect(shown, idx) { if (shown != null && open == null) shown = null }
     BackHandler { if (finishing) finishing = false else nav.back() }
     if (finishing || (idx == null && open == null)) {
         FinishScreen(w, sets, d, onBack = if (idx != null) ({ finishing = false }) else ({ shown = w.plan.lastIndex })) { note ->
@@ -463,15 +464,22 @@ private fun SetScreen(w: Workout, index: Int, sets: List<GymSet>, d: GymData, on
     val scope = rememberCoroutineScope()
     val item = w.plan[index]
     val ex = item.exerciseId?.let { d.exercise[it] } ?: return
-    val done = sets.filter { it.exerciseId == ex.id }
-    val setNo = done.size
-    val history = d.history(ex.id, exceptWorkout = w.id).map { it.second }
-    val sug = suggest(ex, history, setNo)
+    // The slot counts every set in it, also those of the exercise it was replaced from.
+    val slotDone = slotSets(w, sets, index)
+    val done = slotDone.filter { it.exerciseId == ex.id }
+    val setNo = slotDone.size
+    val all = d.history(ex.id, exceptWorkout = w.id)
+    // Compared with a day it came after the same exercises as today.
+    val same = comparable(all, ex.id, doneBefore(sets, ex.id)) { d.setsByWorkout[it.id].orEmpty() }
+    val history = same.map { it.second }
+    val sug = suggest(ex, history, done.size)
     // A weight changed in an earlier set today is kept for the next ones.
     val kgStart = done.lastOrNull()?.kg ?: sug.kg
     var kgText by remember(ex.id, setNo) { mutableStateOf(kgStart?.kg() ?: "") }
     var repsText by remember(ex.id, setNo) { mutableStateOf("") }
     var note by remember(ex.id, setNo) { mutableStateOf("") }
+    // One tap is one set: a second tap before the screen moves on is not logged again.
+    var logging by remember(ex.id, setNo) { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<String?>(null) }
     var askedVariant by rememberSaveable { mutableStateOf(setOf<Int>()) }
     LaunchedEffect(index, setNo) {
@@ -495,15 +503,27 @@ private fun SetScreen(w: Workout, index: Int, sets: List<GymSet>, d: GymData, on
                 style = T.small.copy(color = C.text3),
             )
             Spacer(Modifier.height(S.s18))
-            Text(t("Set ${setNo + 1} of ${item.sets}", "Подход ${setNo + 1} из ${item.sets}"), style = T.h1)
-            val last = history.lastOrNull()
             Text(
-                if (last != null) t("Last time: ", "Прошлый раз: ") + formatSets(last) else t("First time", "Первый раз"),
+                if (setNo < item.sets) t("Set ${setNo + 1} of ${item.sets}", "Подход ${setNo + 1} из ${item.sets}")
+                else t("Extra set ${setNo + 1}", "Доп. подход ${setNo + 1}"),
+                style = T.h1,
+            )
+            val last = same.lastOrNull()
+            Text(
+                if (last != null) {
+                    // Not the latest session: say it was picked for the order of exercises.
+                    val why = if (last.first.id != all.last().first.id) t(" (same exercises before)", " (те же упражнения до)") else ""
+                    t("Last time", "Прошлый раз") + " ${dayLabel(last.first.date)}$why: " + formatSets(last.second)
+                } else t("First time", "Первый раз"),
                 style = T.small, modifier = Modifier.padding(top = 4.dp),
             )
-            if (done.isNotEmpty()) {
+            if (alternates(ex)) Text(t("Reps of both arms together", "Повторы на обе руки вместе"), style = T.small.copy(color = C.text3))
+            if (slotDone.isNotEmpty()) {
+                val today = slotDone.groupBy { it.exerciseId }.entries.joinToString("; ") { (id, l) ->
+                    (if (id != ex.id) (d.exercise[id]?.name ?: "") + " — " else "") + formatSets(l)
+                }
                 Text(
-                    t("Today: ", "Сегодня: ") + formatSets(done), style = T.small.copy(color = C.text3),
+                    t("Today: ", "Сегодня: ") + today, style = T.small.copy(color = C.text3),
                     modifier = Modifier.padding(top = 2.dp).clickable { sheet = "today" },
                 )
             }
@@ -531,8 +551,12 @@ private fun SetScreen(w: Workout, index: Int, sets: List<GymSet>, d: GymData, on
                 val reps = repsText.replace(',', '.').toDoubleOrNull() ?: sug.reps
                 // No hint and nothing typed: a set with weight needs its reps.
                 if (reps == null && ex.load != Load.NONE) return@PrimaryButton
+                if (logging) return@PrimaryButton
+                logging = true
                 scope.launch {
-                    repo.gym.logSet(w, ex.id, if (ex.load == Load.NONE) null else kg, ex.load == Load.BODY, reps, note)
+                    repo.gym.logSet(w, index, ex.id, if (ex.load == Load.NONE) null else kg, ex.load == Load.BODY, reps, note)
+                    // A slot opened by hand and now done: back to where the plan is.
+                    if (onNext != null && setNo + 1 >= item.sets) onNext()
                 }
             }
         }
@@ -545,7 +569,7 @@ private fun SetScreen(w: Workout, index: Int, sets: List<GymSet>, d: GymData, on
                 scope.launch { repo.gym.save(w.copy(plan = w.plan.toMutableList().also { it[index] = item.copy(chosen = id) })) }
                 sheet = null
             }
-            "today" -> TodaySheet(done, onClose = { sheet = null }) { id -> scope.launch { repo.gym.deleteSet(id) } }
+            "today" -> TodaySheet(slotDone, onClose = { sheet = null }) { id -> scope.launch { repo.gym.deleteSet(id) } }
         }
     }
 }
@@ -805,7 +829,10 @@ private fun ExerciseSheet(ex: Exercise, onClose: () -> Unit) {
             }
             SectionTitle(t("Weight step, kg (dumbbells as a sum: 5)", "Шаг веса, кг (гантели суммой: 5)"))
             NumberField(step, { step = it }, Modifier.fillMaxWidth(), digits = 2)
-            SectionTitle(t("Top of the rep range", "Верх диапазона повторов"))
+            SectionTitle(
+                if (alternates(ex.copy(name = name, note = note))) t("Top of the rep range, one arm", "Верх диапазона повторов, на одну руку")
+                else t("Top of the rep range", "Верх диапазона повторов"),
+            )
             NumberField(top, { top = it }, Modifier.fillMaxWidth(), digits = 0)
             Text(t("When every set reaches it, the next weight is suggested.", "Когда все подходы дошли до него, приложение предложит следующий вес."), style = T.small, modifier = Modifier.padding(top = S.s6))
             Spacer(Modifier.height(S.s18))

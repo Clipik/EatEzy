@@ -187,7 +187,7 @@ data class WorkoutRow(
 @kotlinx.serialization.Serializable
 data class SetRow(
     @PrimaryKey val id: String, val workoutId: String, val exerciseId: String, val idx: Int, val kg: Double?, val body: Boolean,
-    val reps: Double?, val note: String, val at: Long?,
+    val reps: Double?, val note: String, val at: Long?, val slot: Int? = null,
 )
 
 @Entity(tableName = "gym_programs")
@@ -206,8 +206,8 @@ fun WorkoutRow.toModel() = Workout(
     runCatching { json.decodeFromString<List<PlanItem>>(plan) }.getOrDefault(emptyList()),
     runCatching { json.decodeFromString<Map<String, String>>(notes) }.getOrDefault(emptyMap()), source,
 )
-fun GymSet.toRow() = SetRow(id, workoutId, exerciseId, idx, kg, body, reps, note, at)
-fun SetRow.toModel() = GymSet(id, workoutId, exerciseId, idx, kg, body, reps, note, at)
+fun GymSet.toRow() = SetRow(id, workoutId, exerciseId, idx, kg, body, reps, note, at, slot)
+fun SetRow.toModel() = GymSet(id, workoutId, exerciseId, idx, kg, body, reps, note, at, slot)
 fun Program.toRow() = ProgramRow(id, name, pos, json.encodeToString(items))
 fun ProgramRow.toModel() = Program(id, name, pos, runCatching { json.decodeFromString<List<PlanItem>>(items) }.getOrDefault(emptyList()))
 fun GymNote.toRow() = GymNoteRow(id, date?.toString(), topic, text)
@@ -248,7 +248,7 @@ interface GymDao {
     @Query("DELETE FROM gym_notes") suspend fun clearNotes()
 }
 
-@Database(entities = [EntryRow::class, WeightRow::class, ChatRow::class, SleepRow::class, ExerciseRow::class, WorkoutRow::class, SetRow::class, ProgramRow::class, GymNoteRow::class], version = 3, exportSchema = false)
+@Database(entities = [EntryRow::class, WeightRow::class, ChatRow::class, SleepRow::class, ExerciseRow::class, WorkoutRow::class, SetRow::class, ProgramRow::class, GymNoteRow::class], version = 4, exportSchema = false)
 abstract class Db : RoomDatabase() {
     abstract fun entries(): EntryDao
     abstract fun weights(): WeightDao
@@ -279,6 +279,12 @@ abstract class Db : RoomDatabase() {
             }
         }
 
-        fun open(context: Context): Db = Room.databaseBuilder(context, Db::class.java, "eatezy.db").addMigrations(V1_2, V2_3).build()
+        private val V3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `gym_sets` ADD COLUMN `slot` INTEGER")
+            }
+        }
+
+        fun open(context: Context): Db = Room.databaseBuilder(context, Db::class.java, "eatezy.db").addMigrations(V1_2, V2_3, V3_4).build()
     }
 }

@@ -1,6 +1,11 @@
 package app.eatezy
 
 import app.eatezy.data.Exercise
+import app.eatezy.data.PlanItem
+import app.eatezy.data.comparable
+import app.eatezy.data.currentSlot
+import app.eatezy.data.guessExercise
+import app.eatezy.data.slotSets
 import app.eatezy.data.GymSet
 import app.eatezy.data.HeaderName
 import app.eatezy.data.Load
@@ -119,6 +124,44 @@ class GymTest {
         val h3 = h2 + listOf(s(82.5, 6, 5, 5))
         assertEquals(82.5, suggest(ex, h3, 1).kg)
         assertEquals(6.0, suggest(ex, h3, 1).reps)
+    }
+
+    @Test fun alternatingRepsAreBothArms() {
+        val ex = guessExercise("Бицепс гантелями молоточки поочередно")
+        fun s(kg: Double, vararg reps: Int) = reps.mapIndexed { i, r -> GymSet(workoutId = "w", exerciseId = ex.id, idx = i, kg = kg, reps = r.toDouble()) }
+        // 24 = 12 a side: one more rep a side is 26.
+        val h = listOf(s(20.0, 16, 14, 12))
+        assertEquals(20.0, suggest(ex, h, 0).kg)
+        assertEquals(18.0, suggest(ex, h, 0).reps)
+        assertEquals(14.0, suggest(ex, h, 2).reps)
+        // 30, 22, 20 is 15, 11, 10 a side: every set at the top of 10, next weight at 9 a side.
+        val h2 = listOf(s(25.0, 36, 24, 18), s(25.0, 30, 22, 20))
+        assertEquals(30.0, suggest(ex, h2, 0).kg)
+        assertEquals(18.0, suggest(ex, h2, 0).reps)
+    }
+
+    @Test fun comparedWithTheSameOrder() {
+        // Hammers after one biceps exercise on the 1st and 3rd, after two on the 2nd.
+        fun set(w: String, ex: String, idx: Int, reps: Int) = GymSet(workoutId = w, exerciseId = ex, idx = idx, kg = 20.0, reps = reps.toDouble())
+        val sets = listOf(
+            set("1", "curl", 0, 10), set("1", "ham", 1, 12),
+            set("2", "curl", 0, 10), set("2", "preacher", 1, 10), set("2", "ham", 2, 8),
+            set("3", "curl", 0, 10), set("3", "ham", 1, 13),
+        )
+        val history = listOf("1", "2", "3").map { w -> w to sets.filter { it.workoutId == w && it.exerciseId == "ham" } }
+        val setsOf = { w: String -> sets.filter { it.workoutId == w } }
+        assertEquals(listOf("2"), comparable(history, "ham", setOf("curl", "preacher"), setsOf).map { it.first })
+        assertEquals(listOf("1", "3"), comparable(history, "ham", setOf("curl"), setsOf).map { it.first })
+    }
+
+    @Test fun replacedSlotKeepsItsSets() {
+        val w = Workout(date = java.time.LocalDate.now(), plan = listOf(PlanItem(listOf("a"), sets = 3, chosen = "b"), PlanItem(listOf("c"))))
+        // One set of "a", then the slot was replaced with "b": the next one is set 2, not set 1.
+        val sets = listOf(GymSet(workoutId = w.id, exerciseId = "a", idx = 0, slot = 0, reps = 8.0))
+        assertEquals(1, slotSets(w, sets, 0).size)
+        assertEquals(0, currentSlot(w, sets))
+        val full = sets + (1..2).map { GymSet(workoutId = w.id, exerciseId = "b", idx = it, slot = 0, reps = 8.0) }
+        assertEquals(1, currentSlot(w, full))
     }
 
     @Test fun splitSetsCountOnce() {

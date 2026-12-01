@@ -35,6 +35,8 @@ data class GymSet(
     val note: String = "",
     /** When it was logged (epoch ms); null for imported sets. */
     val at: Long? = null,
+    /** Slot of the workout's plan it was logged in; null for imported sets and older ones. */
+    val slot: Int? = null,
 )
 
 /** A planned slot of the workout: one exercise (or a choice between [options]) for [sets] sets. */
@@ -153,6 +155,22 @@ data class Suggestion(val kg: Double?, val body: Boolean, val reps: Double?)
  * does fewer reps, the next hint is again "last + 1".
  */
 fun suggest(ex: Exercise, history: List<List<GymSet>>, setIndex: Int): Suggestion {
+    // Alternating arms: reps are logged for both (24 = 12 a side), progression goes a side at a time.
+    if (alternates(ex)) {
+        val half = history.map { l -> l.map { it.copy(reps = it.reps?.div(2)) } }
+        val s = suggestOneSide(ex, half, setIndex)
+        return s.copy(reps = s.reps?.times(2))
+    }
+    return suggestOneSide(ex, history, setIndex)
+}
+
+/** "Молоточки поочерёдно": one arm, then the other, inside one set. */
+fun alternates(ex: Exercise): Boolean {
+    val s = (ex.name + " " + ex.note).lowercase().replace('ё', 'е')
+    return listOf("поочеред", "по очереди", "попеременн").any { it in s }
+}
+
+private fun suggestOneSide(ex: Exercise, history: List<List<GymSet>>, setIndex: Int): Suggestion {
     val last = history.lastOrNull()?.sortedBy { it.idx }.orEmpty()
     if (last.isEmpty()) return Suggestion(null, ex.load == Load.BODY, null)
     // A set more than last time (the plan grew from 1 set to 2) has nothing to add a rep to:
@@ -170,6 +188,36 @@ fun suggest(ex: Exercise, history: List<List<GymSet>>, setIndex: Int): Suggestio
     val reps = prev.reps?.let { floor(it) + 1 }
     return Suggestion(prev.kg, prev.body, reps)
 }
+
+/** Exercises done before [exerciseId] in one workout's [sets]; all of them when it is not done yet. */
+fun doneBefore(sets: List<GymSet>, exerciseId: String): Set<String> {
+    val first = sets.filter { it.exerciseId == exerciseId }.minOfOrNull { it.idx } ?: Int.MAX_VALUE
+    return sets.filter { it.idx < first && it.exerciseId != exerciseId }.map { it.exerciseId }.toSet()
+}
+
+/**
+ * Sessions of an exercise to compare today with: those done after the same exercises as today
+ * (an exercise after two others for the same muscles is weaker than after one), oldest first.
+ * The fewest differences win; [setsOf] gives all sets of a workout.
+ */
+fun <W> comparable(
+    history: List<Pair<W, List<GymSet>>>, exerciseId: String, before: Set<String>, setsOf: (W) -> List<GymSet>,
+): List<Pair<W, List<GymSet>>> {
+    if (history.size < 2) return history
+    val diff = history.map { (w, _) -> doneBefore(setsOf(w), exerciseId).let { (it - before).size + (before - it).size } }
+    val best = diff.min()
+    return history.filterIndexed { i, _ -> diff[i] == best }
+}
+
+/** Sets logged in slot [i] of the plan, whatever exercise it was replaced with; older sets go by the exercise. */
+fun slotSets(w: Workout, sets: List<GymSet>, i: Int): List<GymSet> {
+    val item = w.plan.getOrNull(i) ?: return emptyList()
+    return sets.filter { s -> if (s.slot != null) s.slot == i else s.exerciseId == item.exerciseId }
+}
+
+/** The slot that is going on: the first one not skipped and not done; null when all are. */
+fun currentSlot(w: Workout, sets: List<GymSet>): Int? =
+    w.plan.indices.firstOrNull { i -> !w.plan[i].skipped && slotSets(w, sets, i).size < w.plan[i].sets }
 
 fun roundToStep(kg: Double, step: Double): Double = if (step <= 0) kg else (kg / step).roundToLong() * step
 
