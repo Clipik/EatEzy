@@ -96,6 +96,15 @@ fun aiReport(
             (if (skipped.isNotEmpty()) listOf("  - " + tr("skipped", "пропущено") + ": " + skipped.joinToString(", ")) else emptyList()) +
             (if (w.note.isNotBlank()) listOf("  - " + tr("note", "заметка") + ": " + w.note.trim().replace('\n', ' ')) else emptyList())
     }
+    val sup = gym?.takeIf { options.workouts }?.sup.orEmpty().filter { !it.date.isBefore(from) && !it.date.isAfter(to) }
+        .sortedWith(compareBy({ it.date }, { it.start ?: 0L }))
+    val supByDay = sup.groupBy { it.date }
+    fun supLine(x: SupSession) = buildString {
+        append("- " + tr("SUP board (extra activity, not a gym workout)", "САП-борд (доп. активность, не тренировка в зале)"))
+        if (x.start != null) append(": ${timeOf(x.start)}–" + (x.end?.let { timeOf(it) } ?: tr("still on the water", "ещё на воде")))
+        x.length?.let { append(" (" + dur(it.toLong()) + ")") }
+        if (x.note.isNotBlank()) append(" — " + tr("note", "заметка") + ": " + x.note.trim().replace('\n', ' '))
+    }
     val keys = ok.flatMap { it.nutrients.keys }.toSet().let { s -> Nutrients.all.map { it.key }.filter { it in s } }
 
     return buildString {
@@ -175,6 +184,7 @@ fun aiReport(
         if (gym != null && options.workouts) {
             if (workouts.isEmpty()) appendLine("- " + tr("Workouts: none logged in this period", "Тренировки: за период не записаны"))
             else appendLine("- " + tr("Workouts", "Тренировки") + ": ${workouts.size} (" + workouts.joinToString(", ") { "${it.date}" + if (it.title.isNotBlank()) " ${it.title}" else "" } + ")")
+            if (sup.isNotEmpty()) appendLine("- " + tr("SUP board", "САП-борд") + ": ${sup.size} (" + sup.joinToString(", ") { "${it.date}" + (it.length?.let { m -> " " + dur(m.toLong()) } ?: "") } + ")")
         }
         val inPeriod = weights.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }.sortedBy { it.date }
         val before = weights.filter { it.date.isBefore(from) }.maxByOrNull { it.date }
@@ -210,6 +220,7 @@ fun aiReport(
             }
             for (n in nightsByDay[d].orEmpty()) appendLine("- " + tr("Sleep", "Сон") + ": " + nightLine(n))
             for (w in workoutsByDay[d].orEmpty()) workoutLines(w).forEach { appendLine(it) }
+            for (x in supByDay[d].orEmpty()) appendLine(supLine(x))
             if (a != null) {
                 append("- " + tr("Steps", "Шаги") + ": ${a.steps}")
                 if (a.burnedKcal > 0) {

@@ -306,6 +306,8 @@ data class GymImportResult(
     val duplicates: Int,
     /** Same exercise and day with different sets: what was kept and what was not. */
     val conflicts: List<String>,
+    /** SUP board lines of the notes ("1 час на сапе"): sessions of their own, not workouts or notes. */
+    val sup: List<SupSession> = emptyList(),
 )
 
 private val SIDE = Regex("""(?<!\p{L})(прав|лев)(ая|ой|ую|ый|ое)(?!\p{L})""")
@@ -326,6 +328,7 @@ fun buildGymImport(
     existingNotes: List<GymNote>,
     existingWeights: List<WeightEntry>,
     existingPrograms: List<Program>,
+    existingSup: List<SupSession> = emptyList(),
 ): GymImportResult {
     val byKey = existingExercises.associateBy { key(it.name) }.toMutableMap()
     val newExercises = mutableListOf<Exercise>()
@@ -431,15 +434,19 @@ fun buildGymImport(
         for ((d, w) in newWorkouts) byTitle[key(w.title)]?.let { newWorkouts[d] = w.copy(programId = it.id) }
     }
 
+    val (supLines, plain) = parsed.notes.partition { it.topic == "life" && it.date != null && isSupNote(it.text) }
+    val haveSup = existingSup.map { it.date }.toMutableSet()
+    val sup = supLines.filter { haveSup.add(it.date!!) }.map { SupSession(date = it.date!!, minutes = supMinutes(it.text), note = it.text, source = "import") }
+
     val haveNotes = existingNotes.map { Triple(it.date, it.topic, it.text) }.toMutableSet()
-    val notes = parsed.notes.mapNotNull { n ->
+    val notes = plain.mapNotNull { n ->
         val k = Triple(n.date, n.topic, n.text)
         if (!haveNotes.add(k)) null else GymNote(date = n.date, topic = n.topic, text = n.text)
     }
     val haveWeights = existingWeights.map { it.date }.toMutableSet()
     val weights = parsed.weights.mapNotNull { (d, kg) -> if (!haveWeights.add(d)) null else WeightEntry(date = d, kg = kg) }
 
-    return GymImportResult(newExercises, newWorkouts.values.toList(), sets, programs, notes, weights, duplicates, conflicts)
+    return GymImportResult(newExercises, newWorkouts.values.toList(), sets, programs, notes, weights, duplicates, conflicts, sup)
 }
 
 private fun fmtParsed(sets: List<ParsedSet>) = formatSets(sets.mapIndexed { i, p -> GymSet(workoutId = "", exerciseId = "", idx = i, kg = p.kg, body = p.body, reps = p.reps, note = p.note) })

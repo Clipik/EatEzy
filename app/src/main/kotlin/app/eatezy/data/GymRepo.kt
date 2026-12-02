@@ -9,6 +9,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import androidx.room.withTransaction
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -32,7 +33,11 @@ data class GymData(
     val sets: List<GymSet> = emptyList(),
     val programs: List<Program> = emptyList(),
     val notes: List<GymNote> = emptyList(),
+    val sup: List<SupSession> = emptyList(),
 ) {
+    /** A SUP session started and not finished yet. */
+    val activeSup: SupSession? get() = sup.lastOrNull { it.end == null && it.start != null }
+
     val exercise: Map<String, Exercise> by lazy { exercises.associateBy { it.id } }
     val active: Workout? get() = workouts.lastOrNull { it.end == null && it.source == "app" }
     val setsByWorkout: Map<String, List<GymSet>> by lazy { sets.groupBy { it.workoutId } }
@@ -55,7 +60,7 @@ data class GymData(
         val ids = kept.map { it.id }.toSet()
         val keptSets = sets.filter { it.workoutId in ids }
         val used = keptSets.map { it.exerciseId }.toSet() + kept.flatMap { w -> w.plan.flatMap { it.options + listOfNotNull(it.chosen) } }
-        return GymData(exercises.filter { it.id in used }, kept, keptSets, emptyList(), notes)
+        return GymData(exercises.filter { it.id in used }, kept, keptSets, emptyList(), notes, sup.filter { it.source != "import" })
     }
 }
 
@@ -67,12 +72,38 @@ class GymRepo(private val context: Context, private val db: Db, private val sett
         dao.exercises(), dao.workouts(), dao.sets(), dao.programs(), dao.notes(),
     ) { e, w, s, p, n ->
         GymData(e.map { it.toModel() }, w.map { it.toModel() }, s.map { it.toModel() }, p.map { it.toModel() }, n.map { it.toModel() })
-    }
+    }.combine(dao.sup()) { g, sup -> g.copy(sup = sup.map { it.toModel() }) }
 
     private suspend fun snapshot() = GymData(
         dao.exercisesOnce().map { it.toModel() }, dao.workoutsOnce().map { it.toModel() }, dao.setsOnce().map { it.toModel() },
-        dao.programsOnce().map { it.toModel() }, dao.notesOnce().map { it.toModel() },
+        dao.programsOnce().map { it.toModel() }, dao.notesOnce().map { it.toModel() }, dao.supOnce().map { it.toModel() },
     )
+
+    // ---------- SUP ----------
+
+    /** "Start" on the SUP card; a session already going is kept as it is. */
+    suspend fun startSup(): SupSession {
+        dao.supOnce().map { it.toModel() }.lastOrNull { it.end == null && it.start != null }?.let { return it }
+        return SupSession(date = LocalDate.now(), start = System.currentTimeMillis()).also { dao.putSup(listOf(it.toRow())) }
+    }
+
+    suspend fun finishSup(s: SupSession, end: Long = System.currentTimeMillis()) =
+        dao.putSup(listOf(s.copy(end = end.coerceAtLeast(s.start ?: end)).toRow()))
+
+    suspend fun saveSup(s: SupSession) = dao.putSup(listOf(s.toRow()))
+    suspend fun deleteSup(id: String) = dao.deleteSup(id)
+
+    /** SUP lines imported earlier as plain notes ("1 час на сапе") become SUP sessions. Safe to run again. */
+    suspend fun moveSupNotes() {
+        val notes = dao.notesOnce().map { it.toModel() }.filter { it.topic == "life" && it.date != null && isSupNote(it.text) }
+        if (notes.isEmpty()) return
+        val have = dao.supOnce().map { LocalDate.parse(it.date) }.toMutableSet()
+        val add = notes.filter { have.add(it.date!!) }.map { SupSession(date = it.date!!, minutes = supMinutes(it.text), note = it.text, source = "import") }
+        db.runInTransactionSuspend {
+            dao.putSup(add.map { it.toRow() })
+            dao.deleteNotes(notes.map { it.id })
+        }
+    }
 
     // ---------- workout ----------
 
@@ -132,7 +163,7 @@ class GymRepo(private val context: Context, private val db: Db, private val sett
     suspend fun saveNote(n: GymNote) = dao.putNotes(listOf(n.toRow()))
 
     suspend fun clear() {
-        dao.clearSets(); dao.clearWorkouts(); dao.clearExercises(); dao.clearPrograms(); dao.clearNotes()
+        dao.clearSets(); dao.clearWorkouts(); dao.clearExercises(); dao.clearPrograms(); dao.clearNotes(); dao.clearSup()
     }
 
     suspend fun all(): GymData = snapshot()
@@ -141,6 +172,7 @@ class GymRepo(private val context: Context, private val db: Db, private val sett
     suspend fun restore(d: GymData) {
         dao.putExercises(d.exercises.map { it.toRow() }); dao.putPrograms(d.programs.map { it.toRow() })
         dao.putWorkouts(d.workouts.map { it.toRow() }); dao.putSets(d.sets.map { it.toRow() }); dao.putNotes(d.notes.map { it.toRow() })
+        dao.putSup(d.sup.map { it.toRow() })
     }
 
     // ---------- import of notes ----------
@@ -213,7 +245,7 @@ class GymRepo(private val context: Context, private val db: Db, private val sett
         } else if (batches.isNotEmpty()) aiFailed = true
         val weights = db.weights().allOnce().map { WeightEntry(it.id, LocalDate.parse(it.date), it.kg) }
         val result = buildGymImport(
-            parsed, cache.headers, cache.programs, existing.exercises, existing.workouts, existing.sets, existing.notes, weights, existing.programs,
+            parsed, cache.headers, cache.programs, existing.exercises, existing.workouts, existing.sets, existing.notes, weights, existing.programs, existing.sup,
         )
         return ImportState.Review(result, aiFailed, fresh)
     }
@@ -227,7 +259,7 @@ class GymRepo(private val context: Context, private val db: Db, private val sett
                 if (review.fresh) {
                     val all = snapshot()
                     val kept = all.withoutImport()
-                    dao.deleteImportedSets(); dao.deleteImportedWorkouts()
+                    dao.deleteImportedSets(); dao.deleteImportedWorkouts(); dao.deleteImportedSup()
                     val keptIds = kept.exercises.map { it.id }.toSet()
                     dao.deleteExercises(all.exercises.map { it.id }.filter { it !in keptIds })
                     all.programs.forEach { dao.deleteProgram(it.id) }
@@ -244,6 +276,7 @@ class GymRepo(private val context: Context, private val db: Db, private val sett
                 dao.putWorkouts(r.workouts.map { it.toRow() })
                 dao.putSets(r.sets.map { it.toRow() })
                 dao.putNotes(r.notes.map { it.toRow() })
+                dao.putSup(r.sup.map { it.toRow() })
                 r.weights.forEach { db.weights().put(WeightRow(it.id, it.date.toString(), it.kg)) }
             }
         }

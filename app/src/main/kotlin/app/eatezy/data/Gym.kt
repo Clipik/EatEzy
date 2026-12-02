@@ -232,15 +232,57 @@ fun nextProgram(programs: List<Program>, workouts: List<Workout>): Program? {
 }
 
 /** Average rest between sets: gaps between log times inside one exercise, longer than 15 min ignored. */
-fun averageRestSec(sets: List<GymSet>): Long? {
-    val gaps = sets.filter { it.at != null }.sortedBy { it.at }.zipWithNext()
-        .map { (a, b) -> (b.at!! - a.at!!) / 1000 }
-        .filter { it in 10..900 }
-    return if (gaps.isEmpty()) null else gaps.average().toLong()
-}
+fun averageRestSec(sets: List<GymSet>): Long? = restGaps(sets).takeIf { it.isNotEmpty() }?.average()?.toLong()
+
+private fun restGaps(sets: List<GymSet>): List<Long> = sets.filter { it.at != null }.sortedBy { it.at }.zipWithNext()
+    .map { (a, b) -> (b.at!! - a.at!!) / 1000 }
+    .filter { it in 10..900 }
+
+/** Average rest over many workouts: every gap between sets of one exercise counts once (a long workout weighs more). */
+fun averageRestOf(workouts: List<List<GymSet>>): Long? =
+    workouts.flatMap { sets -> sets.groupBy { it.exerciseId }.values.flatMap(::restGaps) }.takeIf { it.isNotEmpty() }?.average()?.toLong()
 
 /** 754 → "12:34", 4000 → "1:06:40". */
 fun Long.clock(): String {
     val h = this / 3600; val m = (this % 3600) / 60; val s = this % 60
     return if (h > 0) "$h:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}" else "$m:${s.toString().padStart(2, '0')}"
+}
+
+/** A SUP board session: not part of the program, logged on a workout day or a rest day. */
+data class SupSession(
+    val id: String = UUID.randomUUID().toString(),
+    val date: LocalDate,
+    val start: Long? = null,
+    /** Null while on the water. */
+    val end: Long? = null,
+    /** From the notes ("1 час на сапе"), where there are no times. */
+    val minutes: Int? = null,
+    val note: String = "",
+    val source: String = "app",
+) {
+    val length: Int? get() = if (start != null && end != null) ((end - start) / 60_000).toInt() else minutes
+}
+
+private val SUP_WORD = Regex("""(?<!\p{L})(сап|sup)(а|е|у|ом|ы)?(?!\p{L})""", RegexOption.IGNORE_CASE)
+
+/** "час на сапе + надувал его", "25.11.26 сап и надувал его". */
+fun isSupNote(text: String): Boolean = SUP_WORD.containsMatchIn(text)
+
+/** "1 час" / "час" → 60, "полтора часа" → 90, "1,5 ч" → 90, "40 мин" → 40; null when not said. */
+fun supMinutes(text: String): Int? {
+    val s = text.lowercase()
+    var total = 0.0
+    var found = false
+    Regex("""(\d+(?:[.,]\d+)?)?\s*(полтора\s+)?час""").find(s)?.let { m ->
+        total += when { m.groupValues[2].isNotBlank() -> 1.5; else -> m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: 1.0 } * 60; found = true
+    } ?: Regex("""(\d+(?:[.,]\d+)?)\s*ч(?!\p{L})""").find(s)?.let { m -> total += m.groupValues[1].replace(',', '.').toDouble() * 60; found = true }
+    Regex("""(\d+)\s*мин""").find(s)?.let { m -> total += m.groupValues[1].toDouble(); found = true }
+    return if (found) total.toInt() else null
+}
+
+/** 95 → "1 ч 35 мин", 60 → "1 ч", 40 → "40 мин". */
+fun hoursMinutes(min: Int, ru: Boolean = true): String {
+    val h = min / 60; val m = min % 60
+    val hh = if (ru) "ч" else "h"; val mm = if (ru) "мин" else "min"
+    return listOfNotNull(if (h > 0) "$h $hh" else null, if (m > 0 || h == 0) "$m $mm" else null).joinToString(" ")
 }

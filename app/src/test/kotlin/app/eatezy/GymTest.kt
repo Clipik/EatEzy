@@ -236,4 +236,22 @@ class GymTest {
         assertTrue(r.sets.isNotEmpty())
         assertTrue(r.exercises.none { it.load == Load.WEIGHT && it.name.isBlank() })
     }
+
+    @Test fun supLinesBecomeSessions() {
+        val notes = listOf(
+            "Вес утром на голодный желудок:", "18.10.26 1 час на сапе", "21.10.26 76.1кг",
+            "14.11.26 76.6кг и час на сапе + надувал его", "25.11.26 сап и надувал его", "26.11.26 сапоги купил",
+        ).joinToString("\n")
+        val r = buildGymImport(parseNotes(listOf(notes)), emptyMap(), emptyMap(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
+        assertEquals(listOf("2026-10-18", "2026-11-14", "2026-11-25"), r.sup.map { it.date.toString() })
+        assertEquals(listOf(60, 60, null), r.sup.map { it.minutes })
+        assertTrue(r.notes.none { app.eatezy.data.isSupNote(it.text) })
+        assertEquals(listOf(76.1, 76.6), r.weights.sortedBy { it.date }.map { it.kg })
+        // Again: nothing new.
+        val again = buildGymImport(parseNotes(listOf(notes)), emptyMap(), emptyMap(), emptyList(), emptyList(), emptyList(), r.notes, r.weights, emptyList(), r.sup)
+        assertEquals(0, again.sup.size)
+        assertEquals(90, app.eatezy.data.supMinutes("полтора часа на сапе"))
+        assertEquals(40, app.eatezy.data.supMinutes("сап 40 мин"))
+        assertEquals(90, app.eatezy.data.supMinutes("сап 1,5 ч"))
+    }
 }

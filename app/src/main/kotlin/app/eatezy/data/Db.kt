@@ -198,6 +198,15 @@ data class ProgramRow(@PrimaryKey val id: String, val name: String, val pos: Int
 @kotlinx.serialization.Serializable
 data class GymNoteRow(@PrimaryKey val id: String, val date: String?, val topic: String, val text: String)
 
+@Entity(tableName = "gym_sup", indices = [Index("date")])
+@kotlinx.serialization.Serializable
+data class SupRow(
+    @PrimaryKey val id: String, val date: String, val startAt: Long?, val endAt: Long?, val minutes: Int?, val note: String, val source: String,
+)
+
+fun SupSession.toRow() = SupRow(id, date.toString(), start, end, minutes, note, source)
+fun SupRow.toModel() = SupSession(id, LocalDate.parse(date), startAt, endAt, minutes, note, source)
+
 fun Exercise.toRow() = ExerciseRow(id, name, note, step, top, load.name)
 fun ExerciseRow.toModel() = Exercise(id, name, note, step, top, runCatching { Load.valueOf(load) }.getOrDefault(Load.WEIGHT))
 fun Workout.toRow() = WorkoutRow(id, date.toString(), programId, title, start, end, note, json.encodeToString(plan), json.encodeToString(notes), source)
@@ -226,12 +235,15 @@ interface GymDao {
     @Query("SELECT * FROM gym_programs ORDER BY pos") suspend fun programsOnce(): List<ProgramRow>
     @Query("SELECT * FROM gym_notes") fun notes(): Flow<List<GymNoteRow>>
     @Query("SELECT * FROM gym_notes") suspend fun notesOnce(): List<GymNoteRow>
+    @Query("SELECT * FROM gym_sup ORDER BY date, startAt") fun sup(): Flow<List<SupRow>>
+    @Query("SELECT * FROM gym_sup ORDER BY date, startAt") suspend fun supOnce(): List<SupRow>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putExercises(rows: List<ExerciseRow>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putWorkouts(rows: List<WorkoutRow>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSets(rows: List<SetRow>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putPrograms(rows: List<ProgramRow>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putNotes(rows: List<GymNoteRow>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSup(rows: List<SupRow>)
 
     @Query("DELETE FROM gym_sets WHERE id = :id") suspend fun deleteSet(id: String)
     @Query("DELETE FROM gym_sets WHERE workoutId = :id") suspend fun deleteSetsOf(id: String)
@@ -240,15 +252,19 @@ interface GymDao {
     @Query("DELETE FROM gym_sets WHERE workoutId IN (SELECT id FROM gym_workouts WHERE source = 'import')") suspend fun deleteImportedSets()
     @Query("DELETE FROM gym_workouts WHERE source = 'import'") suspend fun deleteImportedWorkouts()
     @Query("DELETE FROM gym_exercises WHERE id IN (:ids)") suspend fun deleteExercises(ids: List<String>)
+    @Query("DELETE FROM gym_notes WHERE id IN (:ids)") suspend fun deleteNotes(ids: List<String>)
+    @Query("DELETE FROM gym_sup WHERE id = :id") suspend fun deleteSup(id: String)
+    @Query("DELETE FROM gym_sup WHERE source = 'import'") suspend fun deleteImportedSup()
 
     @Query("DELETE FROM gym_exercises") suspend fun clearExercises()
     @Query("DELETE FROM gym_workouts") suspend fun clearWorkouts()
     @Query("DELETE FROM gym_sets") suspend fun clearSets()
     @Query("DELETE FROM gym_programs") suspend fun clearPrograms()
     @Query("DELETE FROM gym_notes") suspend fun clearNotes()
+    @Query("DELETE FROM gym_sup") suspend fun clearSup()
 }
 
-@Database(entities = [EntryRow::class, WeightRow::class, ChatRow::class, SleepRow::class, ExerciseRow::class, WorkoutRow::class, SetRow::class, ProgramRow::class, GymNoteRow::class], version = 4, exportSchema = false)
+@Database(entities = [EntryRow::class, WeightRow::class, ChatRow::class, SleepRow::class, ExerciseRow::class, WorkoutRow::class, SetRow::class, ProgramRow::class, GymNoteRow::class, SupRow::class], version = 5, exportSchema = false)
 abstract class Db : RoomDatabase() {
     abstract fun entries(): EntryDao
     abstract fun weights(): WeightDao
@@ -285,6 +301,13 @@ abstract class Db : RoomDatabase() {
             }
         }
 
-        fun open(context: Context): Db = Room.databaseBuilder(context, Db::class.java, "eatezy.db").addMigrations(V1_2, V2_3, V3_4).build()
+        private val V4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `gym_sup` (`id` TEXT NOT NULL, `date` TEXT NOT NULL, `startAt` INTEGER, `endAt` INTEGER, `minutes` INTEGER, `note` TEXT NOT NULL, `source` TEXT NOT NULL, PRIMARY KEY(`id`))")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_gym_sup_date` ON `gym_sup` (`date`)")
+            }
+        }
+
+        fun open(context: Context): Db = Room.databaseBuilder(context, Db::class.java, "eatezy.db").addMigrations(V1_2, V2_3, V3_4, V4_5).build()
     }
 }

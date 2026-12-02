@@ -125,12 +125,13 @@ class ScreenshotTest {
             val g = repo.gym
             val p = app.eatezy.data.parseNotes(texts)
             val r = app.eatezy.data.buildGymImport(p, emptyMap(), emptyMap(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
-            g.restore(app.eatezy.data.GymData(r.exercises, r.workouts, r.sets, r.programs, r.notes))
+            g.restore(app.eatezy.data.GymData(r.exercises, r.workouts, r.sets, r.programs, r.notes, r.sup))
             r.weights.forEach { repo.db.weights().put(app.eatezy.data.WeightRow(it.id, it.date.toString(), it.kg)) }
         }
         rule.waitForIdle()
         tap("Зал")
-        rule.waitUntil(5000) { rule.onAllNodesWithText("Начать").fetchSemanticsNodes().isNotEmpty() }
+        // "Начать" is on the SUP card from the first frame: wait for the program's own one.
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Начать").fetchSemanticsNodes().size >= 2 }
         shot("20_gym")
         rule.onRoot().performTouchInput { swipeUp() }
         shot("20b_gym_stats")
@@ -155,6 +156,10 @@ class ScreenshotTest {
         rule.onRoot().performTouchInput { swipeUp() }
         rule.waitForIdle()
         shot("25_gym_after")
+        // SUP board sessions (from the notes). A running SUP timer never lets the test go idle, so it is not started here.
+        rule.onAllNodesWithText("Прошлый:", substring = true).onFirst().performScrollTo().performClick()
+        rule.waitForIdle()
+        shot("26_sup_list")
     }
 
     @Test fun renderScreens() {

@@ -32,10 +32,11 @@ data class GymBackup(
     val workouts: List<WorkoutRow> = emptyList(),
     val sets: List<SetRow> = emptyList(),
     val notes: List<GymNoteRow> = emptyList(),
+    val sup: List<SupRow> = emptyList(),
 )
 
-fun GymData.toBackup() = GymBackup(exercises.map { it.toRow() }, programs.map { it.toRow() }, workouts.map { it.toRow() }, sets.map { it.toRow() }, notes.map { it.toRow() })
-fun GymBackup.toData() = GymData(exercises.map { it.toModel() }, workouts.map { it.toModel() }, sets.map { it.toModel() }, programs.map { it.toModel() }, notes.map { it.toModel() })
+fun GymData.toBackup() = GymBackup(exercises.map { it.toRow() }, programs.map { it.toRow() }, workouts.map { it.toRow() }, sets.map { it.toRow() }, notes.map { it.toRow() }, sup.map { it.toRow() })
+fun GymBackup.toData() = GymData(exercises.map { it.toModel() }, workouts.map { it.toModel() }, sets.map { it.toModel() }, programs.map { it.toModel() }, notes.map { it.toModel() }, sup.map { it.toModel() })
 
 private val supplementBack = Nutrients.fudSupplements.entries.associate { (k, v) -> v to k }
 

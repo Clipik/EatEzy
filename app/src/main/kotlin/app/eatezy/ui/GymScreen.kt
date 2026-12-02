@@ -65,10 +65,13 @@ import app.eatezy.data.ImportState
 import app.eatezy.data.Load
 import app.eatezy.data.PlanItem
 import app.eatezy.data.Program
+import app.eatezy.data.SupSession
+import app.eatezy.data.hoursMinutes
 import app.eatezy.data.WeightEntry
 import app.eatezy.data.Workout
 import app.eatezy.data.alternates
 import app.eatezy.data.averageRestSec
+import app.eatezy.data.averageRestOf
 import app.eatezy.data.comparable
 import app.eatezy.data.currentSlot
 import app.eatezy.data.doneBefore
@@ -215,6 +218,9 @@ fun GymScreen() {
         ImportCard(import) { nav.open(Route.Gym("import")) }
 
         val from = period.from(today)
+        Spacer(Modifier.height(S.s12))
+        SupCard(d, from)
+
         val inPeriod = d.workouts.filter { !it.date.isBefore(from) && it.end != null || (it.source == "import" && !it.date.isBefore(from)) }
         Spacer(Modifier.height(S.s18))
         Row(horizontalArrangement = Arrangement.spacedBy(S.s6)) { for (p in GymPeriod.entries) Chip(periodLabel(p), period == p, { period = p }) }
@@ -226,6 +232,15 @@ fun GymScreen() {
             Tile(t("Workouts", "Тренировок"), inPeriod.size.toString())
             Tile(t("Tonnage", "Тоннаж"), tonnes.fmt(if (tonnes < 10) 1 else 0) + t(" t", " т"))
             Tile(t("Per week", "В неделю"), weeks?.let { (inPeriod.size / it).fmt(1).replace('.', ',') } ?: "–")
+        }
+        // Times exist only for workouts logged in the app (imported notes have none).
+        val timed = inPeriod.filter { it.start != null && it.end != null && it.end > it.start }
+        val avgWorkout = timed.takeIf { it.isNotEmpty() }?.map { (it.end!! - it.start!!) / 1000 }?.average()?.toLong()
+        val avgRest = averageRestOf(timed.map { d.setsByWorkout[it.id].orEmpty() })
+        Spacer(Modifier.height(S.s6))
+        Row(horizontalArrangement = Arrangement.spacedBy(S.s6)) {
+            Tile(t("Avg workout", "Средняя тренировка"), avgWorkout?.let { hoursMinutes((it / 60).toInt(), Lang.current == "ru") } ?: "–", sub = if (timed.isNotEmpty()) t("of ", "по ") + timed.size else t("logged in the app", "из приложения"))
+            Tile(t("Avg rest", "Средний отдых"), avgRest?.clock() ?: "–", sub = t("between sets", "между подходами"))
         }
         if (inPeriod.isNotEmpty()) {
             Spacer(Modifier.height(S.s12))
@@ -412,6 +427,7 @@ fun GymRoute(page: String, arg: String) {
         "exercise" -> ExerciseScreen(arg)
         "program" -> ProgramScreen()
         "import" -> ImportScreen()
+        "sup" -> SupScreen()
         else -> NotesScreen()
     }
 }
@@ -1058,6 +1074,108 @@ private fun ColumnScope.ImportReview(s: ImportState.Review, onSave: () -> Unit) 
     PrimaryButton(t("Save", "Сохранить"), Modifier.fillMaxWidth(), onClick = onSave)
     Spacer(Modifier.height(S.s6))
     GhostButton(t("Cancel", "Отменить"), Modifier.fillMaxWidth()) { repo.gym.discardImport() }
+}
+
+// ---------- SUP ----------
+
+private fun timeOf(ms: Long): String =
+    java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))
+
+private fun supLength(min: Int) = hoursMinutes(min, Lang.current == "ru")
+
+/** SUP board, apart from the program: "Start" when on the water, "Finish" after (like sleep). */
+@Composable
+private fun SupCard(d: GymData, from: LocalDate) {
+    val repo = LocalRepo.current
+    val nav = LocalNav.current
+    val scope = rememberCoroutineScope()
+    val active = d.activeSup
+    Panel(Modifier.clickable { nav.open(Route.Gym("sup")) }, padding = S.s12) {
+        if (active != null) {
+            var now by remember { mutableStateOf(System.currentTimeMillis()) }
+            LaunchedEffect(active.id) { while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) } }
+            val sec = ((now - active.start!!) / 1000).coerceAtLeast(0)
+            Text(t("SUP board · on the water since ", "САП · на воде с ") + timeOf(active.start), style = T.small)
+            Text(sec.clock(), style = T.h2)
+            if (sec > 6 * 3600) Text(t("Forgot to finish? Fix the time in the list.", "Забыли закончить? Время можно поправить в списке."), style = T.small.copy(color = C.warn))
+            Spacer(Modifier.height(S.s12))
+            Row(horizontalArrangement = Arrangement.spacedBy(S.s6)) {
+                PrimaryButton(t("Finish", "Закончить"), Modifier.weight(1f)) { scope.launch { repo.gym.finishSup(active) } }
+                GhostButton(t("Cancel", "Отменить"), Modifier.weight(1f)) { scope.launch { repo.gym.deleteSup(active.id) } }
+            }
+        } else {
+            val done = d.sup.filter { it.end != null || it.start == null }
+            val inPeriod = done.filter { !it.date.isBefore(from) }
+            val last = done.maxWithOrNull(compareBy({ it.date }, { it.start ?: 0L }))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(t("SUP board", "САП"), style = T.bodyBold)
+                    val total = inPeriod.sumOf { it.length ?: 0 }
+                    val sub = when {
+                        last == null -> t("Extra to workouts, any day", "Сверх тренировок, в любой день")
+                        else -> t("Last: ", "Прошлый: ") + dayLabel(last.date) + (last.length?.let { " · " + supLength(it) } ?: "") +
+                            if (inPeriod.isNotEmpty()) "\n" + t("In period: ", "За период: ") + inPeriod.size + (if (total > 0) " · " + supLength(total) else "") else ""
+                    }
+                    Text(sub, style = T.small.copy(color = C.text3))
+                }
+                Spacer(Modifier.width(S.s12))
+                GhostButton(t("Start", "Начать")) { scope.launch { repo.gym.startSup() } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SupScreen() {
+    val repo = LocalRepo.current
+    val nav = LocalNav.current
+    val scope = rememberCoroutineScope()
+    val d = gymData()
+    var editing by remember { mutableStateOf<SupSession?>(null) }
+    Column(Modifier.fillMaxSize()) {
+        Header(t("SUP board", "САП"), onBack = { nav.back() })
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = S.s18).padding(bottom = S.s48)) {
+            val list = d.sup.sortedWith(compareByDescending<SupSession> { it.date }.thenByDescending { it.start ?: 0L })
+            if (list.isEmpty()) Text(t("No sessions yet. Press Start on the SUP card.", "Пока пусто. Нажмите «Начать» на карточке САП."), style = T.small, modifier = Modifier.padding(top = S.s12))
+            else Panel(padding = S.s12) {
+                for (x in list) {
+                    Row(Modifier.fillMaxWidth().clickable { editing = x }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            val times = if (x.start != null) " · " + timeOf(x.start) + "–" + (x.end?.let(::timeOf) ?: t("now", "сейчас")) else ""
+                            Text(dayLabel(x.date) + times, style = T.body)
+                            val sub = listOfNotNull(x.length?.let(::supLength), x.note.takeIf { it.isNotBlank() }).joinToString(" · ")
+                            if (sub.isNotBlank()) Text(sub, style = T.small.copy(color = C.text3))
+                        }
+                        Icon(Lucide.Trash2, null, tint = C.text3, modifier = Modifier.size(S.s18).clickable { scope.launch { repo.gym.deleteSup(x.id) } })
+                    }
+                }
+            }
+        }
+    }
+    editing?.let { x -> SupEditSheet(x, onClose = { editing = null }) { scope.launch { repo.gym.saveSup(it); editing = null } } }
+}
+
+/** Fixes a session's length (a forgotten "Finish") and note. */
+@Composable
+private fun SupEditSheet(x: SupSession, onClose: () -> Unit, onSave: (SupSession) -> Unit) {
+    var minutes by remember(x.id) { mutableStateOf(x.length?.toString() ?: "") }
+    var note by remember(x.id) { mutableStateOf(x.note) }
+    FoodSheet(onClose, fraction = 0.6f, header = { SheetTitle(dayLabel(x.date)) }) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).imePadding().padding(horizontal = S.s18)) {
+            BigField(t("Minutes on the water", "Минут на воде"), minutes, { minutes = it.filter(Char::isDigit) }, "60", Modifier.fillMaxWidth())
+            Spacer(Modifier.height(S.s12))
+            Field(note, { note = it }, Modifier.fillMaxWidth(), placeholder = t("Note", "Заметка"), singleLine = false)
+            Spacer(Modifier.height(S.s18))
+            PrimaryButton(t("Save", "Сохранить"), Modifier.fillMaxWidth()) {
+                val m = minutes.toIntOrNull()
+                onSave(
+                    if (x.start != null && m != null) x.copy(end = x.start + m * 60_000L, note = note.trim())
+                    else x.copy(minutes = m, note = note.trim()),
+                )
+            }
+            Spacer(Modifier.height(S.s18))
+        }
+    }
 }
 
 // ---------- notes ----------

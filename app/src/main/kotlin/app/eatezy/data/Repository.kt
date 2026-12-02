@@ -132,6 +132,7 @@ class Repository(private val context: Context, val db: Db, val settings: Setting
         scope.launch {
             db.entries().pending().map(EntryRow::toEntry).forEach { recognize(it.id, it.note, null) }
             gym.resume()
+            runCatching { gym.moveSupNotes() }
         }
     }
 
@@ -423,7 +424,7 @@ ${days.ifEmpty { "empty" }}
                 if (from == null) g else {
                     val ws = g.workouts.filter { !it.date.isBefore(from) }
                     val ids = ws.map { it.id }.toSet()
-                    g.copy(workouts = ws, sets = g.sets.filter { it.workoutId in ids }, notes = g.notes.filter { it.date == null || !it.date.isBefore(from) })
+                    g.copy(workouts = ws, sets = g.sets.filter { it.workoutId in ids }, notes = g.notes.filter { it.date == null || !it.date.isBefore(from) }, sup = g.sup.filter { !it.date.isBefore(from) })
                 }
             },
         )
