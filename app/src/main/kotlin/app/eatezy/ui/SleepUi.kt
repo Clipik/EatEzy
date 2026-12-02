@@ -38,6 +38,7 @@ import app.eatezy.data.SleepEntry
 import app.eatezy.data.SleepPrompt
 import app.eatezy.data.averageClock
 import app.eatezy.data.bedBefore
+import app.eatezy.data.bedButtonShown
 import app.eatezy.data.hm
 import app.eatezy.data.nearest
 import app.eatezy.data.lastSleepDay
@@ -205,10 +206,13 @@ fun SleepEditDialog(entry: SleepEntry?, usual: LocalTime?, onDismiss: () -> Unit
     var morning by remember { mutableStateOf(entry?.date ?: lastDay) }
     var wakeT by remember { mutableStateOf(entry?.wake?.toLocalTime() ?: usualWakeT ?: LocalTime.of(7, 30)) }
     var bedT by remember { mutableStateOf(entry?.bed?.toLocalTime() ?: usual ?: LocalTime.of(23, 30)) }
-    var hasWake by remember { mutableStateOf(entry == null || entry.wake != null) }
+    var wakeSet by remember { mutableStateOf(entry == null || entry.wake != null) }
     var picking by remember { mutableStateOf<String?>(null) }
     val wake = morning.atTime(wakeT)
-    val bed = bedBefore(bedT, if (hasWake) wake else morning.plusDays(1).atStartOfDay())
+    // Logging at 4 am: the wake-up is still ahead, so the night is saved open (bedtime only).
+    val hasWake = wakeSet && !wake.isAfter(now())
+    // An open night ending this morning: the bedtime is the last one before noon of that day.
+    val bed = bedBefore(bedT, if (hasWake) wake else morning.atTime(12, 0))
     val future = (if (hasWake) wake else bed).isAfter(now())
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -246,7 +250,7 @@ fun SleepEditDialog(entry: SleepEntry?, usual: LocalTime?, onDismiss: () -> Unit
     )
     when (picking) {
         "bed" -> TimeDialog(t("Went to bed", "Лёг спать"), bedT, { picking = null }) { bedT = it; picking = null }
-        "wake" -> TimeDialog(t("Woke up", "Проснулся"), wakeT, { picking = null }) { wakeT = it; hasWake = true; picking = null }
+        "wake" -> TimeDialog(t("Woke up", "Проснулся"), wakeT, { picking = null }) { wakeT = it; wakeSet = true; picking = null }
     }
 }
 
@@ -258,10 +262,10 @@ fun SleepHomeRow(modifier: Modifier = Modifier) {
     val open by repo.openSleep.collectAsState(initial = null)
     val nights by repo.sleep.collectAsState(initial = emptyList())
     var bedDialog by remember { mutableStateOf(false) }
-    var hour by remember { mutableStateOf(LocalTime.now().hour) }
-    LaunchedEffect(Unit) { while (true) { hour = LocalTime.now().hour; kotlinx.coroutines.delay(60_000) } }
+    var clock by remember { mutableStateOf(now()) }
+    LaunchedEffect(Unit) { while (true) { clock = now(); kotlinx.coroutines.delay(60_000) } }
     val o = open
-    val evening = hour >= 20 || hour < 4
+    val evening = bedButtonShown(nights, clock)
     if (o == null && !evening) return
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(S.radiusSmall)).border(1.dp, C.line, RoundedCornerShape(S.radiusSmall))

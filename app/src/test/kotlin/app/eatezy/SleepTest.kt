@@ -126,4 +126,18 @@ class SleepTest {
         val sun = night(29, "02:17", "07:40")
         assertEquals(LocalDate.of(2026, 11, 29), app.eatezy.data.lastSleepDay(listOf(sat, sun), LocalDateTime.of(2026, 11, 29, 7, 45)))
     }
+
+    @Test fun goingToSleepLateAtNight() {
+        fun shown(n: List<SleepEntry>, t: LocalDateTime) = app.eatezy.data.bedButtonShown(n, t)
+        val sat = night(28, "00:30", "08:00")
+        // 04:00 and 05:30 are still bedtimes: the button used to vanish at 4 am.
+        assertTrue(shown(listOf(sat), LocalDateTime.of(2026, 11, 29, 4, 0)))
+        assertTrue(shown(listOf(sat), LocalDateTime.of(2026, 11, 29, 5, 30)))
+        assertTrue(shown(listOf(sat), LocalDateTime.of(2026, 11, 29, 22, 0)))
+        // The afternoon is not bedtime.
+        assertTrue(!shown(listOf(sat), LocalDateTime.of(2026, 11, 29, 15, 0)))
+        // Woke up and logged it: no "Going to sleep" in the morning.
+        val sun = night(29, "02:17", "07:40")
+        assertTrue(!shown(listOf(sat, sun), LocalDateTime.of(2026, 11, 29, 7, 45)))
+    }
 }

@@ -50,3 +50,13 @@ fun lastSleepDay(nights: List<SleepEntry>, now: LocalDateTime = LocalDateTime.no
     val dayStarts = usualWake(nights)?.plusHours(3) ?: LocalTime.NOON
     return if (now.toLocalTime() >= dayStarts) today else today.minusDays(1)
 }
+
+/**
+ * Whether "Going to sleep" is offered: from 20:00, and through the night until the day starts
+ * (the same boundary as [lastSleepDay]) unless today's wake-up is already logged. Going to bed at
+ * 4 or 5 am is still going to bed.
+ */
+fun bedButtonShown(nights: List<SleepEntry>, now: LocalDateTime = LocalDateTime.now()): Boolean {
+    if (now.hour >= 20) return true
+    return lastSleepDay(nights, now) != now.toLocalDate()
+}
