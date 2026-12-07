@@ -8,6 +8,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.eatezy.data.Prefs
@@ -116,7 +120,24 @@ fun AppRoot(repo: Repository) {
                 val page = nav.stack.lastOrNull { it !is Route.Edit }
                 AnimatedContent(page, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "route") { route ->
                     if (route != null) {
-                        Box(Modifier.fillMaxSize().background(C.bg).statusBarsPadding().navigationBarsPadding()) {
+                        // The route screen is drawn over the tab but must not let taps the screen
+                        // itself does not handle reach the tab underneath (background() alone does
+                        // not block touches, so a tap on padding or empty space would switch tabs
+                        // or open rows of the screen below). Consume what the children left in
+                        // the Main pass; scrollable content keeps its own scrolling on top.
+                        Box(
+                            Modifier.fillMaxSize().background(C.bg).statusBarsPadding().navigationBarsPadding()
+                                .pointerInput(route) {
+                                    awaitEachGesture {
+                                        do {
+                                            val event = awaitPointerEvent(PointerEventPass.Main)
+                                            event.changes.forEach { change ->
+                                                if (change.positionChange() != androidx.compose.ui.geometry.Offset.Zero) change.consume()
+                                            }
+                                        } while (event.changes.any { it.pressed })
+                                    }
+                                },
+                        ) {
                             RouteScreen(route, p)
                         }
                     }
