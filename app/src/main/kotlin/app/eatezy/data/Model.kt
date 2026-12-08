@@ -162,8 +162,11 @@ fun Double.fmt(digits: Int = 1): String {
 }
 
 /**
- * One night: when the user went to bed and when they woke up. Both are approximate
- * (falling asleep takes a while). [wake] is null while the user is still asleep.
+ * One sleep: the main night or a nap. Both ends are approximate (falling asleep takes a while).
+ * [wake] is null while the user is still asleep. At least one end is always set (enforced on save).
+ *
+ * [kind] is "night" for the main sleep and "nap" for a daytime one; when it is null (rows saved
+ * before the split, imports) [isMain] derives it from the times themselves, see [isMainSleep].
  */
 data class SleepEntry(
     val id: String = UUID.randomUUID().toString(),
@@ -171,9 +174,28 @@ data class SleepEntry(
     val wake: java.time.LocalDateTime?,
     /** "button" (Going to sleep), "notification", "usual" (bedtime filled with the usual one), "manual". */
     val source: String = "manual",
+    val kind: String? = null,
 ) {
-    /** The night belongs to the day the user woke up. */
-    val date: LocalDate get() = (wake ?: bed!!).toLocalDate().let { if (wake == null && bed!!.hour >= 12) it.plusDays(1) else it }
+    /** Whether this is the main sleep of the night rather than a nap. */
+    val isMain: Boolean get() = when (kind) {
+        "night" -> true
+        "nap" -> false
+        else -> isMainSleep(bed, wake)
+    }
+
+    val withKind: SleepEntry get() = copy(kind = if (isMain) "night" else "nap")
+
+    /**
+     * The day this sleep belongs to. A night belongs to the morning it ended (for a still-open one,
+     * the morning it will end); a nap belongs to the day it happened. Defined for every entry:
+     * an entry with both ends null cannot be saved, and a legacy such row reads as its own id day\--
+     * it never reaches the UI because [SleepRow.toEntry] drops it.
+     */
+    val date: LocalDate get() {
+        val end = wake ?: bed ?: return LocalDate.of(1970, 1, 1)
+        return if (isMain && wake == null && bed!!.hour >= 12) end.toLocalDate().plusDays(1) else end.toLocalDate()
+    }
+
     val minutes: Long? get() = if (bed != null && wake != null) java.time.Duration.between(bed, wake).toMinutes().takeIf { it > 0 } else null
 }
 

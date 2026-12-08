@@ -59,8 +59,16 @@ fun aiReport(
     val fullDays = totals.filterKeys { it != today }
     val avgBase = fullDays.ifEmpty { totals }
     val avg = avgBase.values.fold(Totals()) { a, t -> a + t } / avgBase.size
-    val nights = sleep.filter { options.sleep }.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }.sortedBy { it.date }
+    val allSleeps = sleep.filter { options.sleep }.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }.sortedBy { it.date }
+    // One main night per morning is stored by construction; groupBy is just defensive.
+    val nights = allSleeps.filter { it.isMain }
+    val naps = allSleeps.filter { !it.isMain }
     val nightsByDay = nights.groupBy { it.date }
+    val napsByDay = naps.groupBy { it.date }
+    // A night still going (open bedtime, no wake-up yet) is not a finished night: it is neither in
+    // the averages nor counted as logged.
+    val finishedNights = nights.filter { it.minutes != null }
+    val openNight = nights.firstOrNull { it.wake == null && it.source != "usual" }
     fun dur(m: Long) = if (m % 60 == 0L) "${m / 60} " + tr("h", "ч") else "${m / 60} " + tr("h", "ч") + " ${m % 60} " + tr("min", "мин")
     fun clock(t: LocalDateTime?) = t?.toLocalTime()?.toString()?.take(5)
     fun nightLine(n: SleepEntry) = buildString {
@@ -171,14 +179,16 @@ fun aiReport(
                 if (healthOn) tr("no data for this period", "нет данных за период") else tr("Health Connect is off", "Health Connect выключен"))
         }
         if (!options.sleep) Unit
-        else if (nights.isNotEmpty()) {
-            val mins = nights.mapNotNull { it.minutes }
-            val beds = nights.mapNotNull { it.bed?.toLocalTime() }
-            val wakes = nights.mapNotNull { it.wake?.toLocalTime() }
-            append("- " + tr("Sleep", "Сон") + ": " + tr("nights logged", "записано ночей") + " ${nights.size}")
+        else if (nights.isNotEmpty() || naps.isNotEmpty()) {
+            val mins = finishedNights.mapNotNull { it.minutes }
+            val beds = finishedNights.mapNotNull { it.bed?.toLocalTime() }
+            val wakes = finishedNights.mapNotNull { it.wake?.toLocalTime() }
+            append("- " + tr("Sleep", "Сон") + ": " + tr("nights logged", "записано ночей") + " ${finishedNights.size}")
             if (mins.isNotEmpty()) append(", " + tr("average", "в среднем") + " ${mins.average().toLong().hm()} (min ${mins.min().hm()}, max ${mins.max().hm()})")
             averageClock(beds)?.let { append(", " + tr("bedtime", "отбой") + " ~${it.toString().take(5)} (±${clockSpread(beds)} " + tr("min", "мин") + ")") }
             averageClock(wakes)?.let { append(", " + tr("wake-up", "подъём") + " ~${it.toString().take(5)} (±${clockSpread(wakes)} " + tr("min", "мин") + ")") }
+            if (openNight != null) append(", " + tr("night in progress", "ночь ещё идёт"))
+            if (naps.isNotEmpty()) append(", " + tr("nap", "дневной сон") + " ×${naps.size}")
             appendLine()
         } else appendLine("- " + tr("Sleep: not logged in this period", "Сон: за период не записан"))
         if (gym != null && options.workouts) {
@@ -219,6 +229,7 @@ fun aiReport(
                 appendLine("- " + tr("Eaten", "Съедено") + ": ${t.kcal.fmt(0)} kcal (${pct(t.kcal, g.kcal)}), P ${t.protein.fmt(1)} g, C ${t.carbs.fmt(1)} g, F ${t.fat.fmt(1)} g")
             }
             for (n in nightsByDay[d].orEmpty()) appendLine("- " + tr("Sleep", "Сон") + ": " + nightLine(n))
+            for (n in napsByDay[d].orEmpty()) appendLine("- " + tr("Nap", "Дневной сон") + ": " + nightLine(n))
             for (w in workoutsByDay[d].orEmpty()) workoutLines(w).forEach { appendLine(it) }
             for (x in supByDay[d].orEmpty()) appendLine(supLine(x))
             if (a != null) {

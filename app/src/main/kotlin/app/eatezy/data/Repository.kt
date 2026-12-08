@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.room.withTransaction
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
@@ -220,65 +221,109 @@ class Repository(private val context: Context, val db: Db, val settings: Setting
 
     // ---------- sleep ----------
 
-    val sleep: Flow<List<SleepEntry>> = db.sleep().all().map { rows -> rows.map(SleepRow::toEntry) }
+    val sleep: Flow<List<SleepEntry>> = db.sleep().all().map { rows -> sleepEntries(rows) }
 
-    /** Bedtime logged but no wake-up yet. */
-    val openSleep: Flow<SleepEntry?> = db.sleep().watchOpen().map { it?.toEntry()?.takeIf { e -> isFresh(e) } }
+    /** Bedtime logged but no wake-up yet (the open main night). */
+    val openSleep: Flow<SleepEntry?> =
+        db.sleep().watchOpen().map { it?.toEntry()?.takeIf { e -> e.isMain && isFresh(e) } }
 
-    private suspend fun openNight(): SleepEntry? = db.sleep().open()?.toEntry()?.takeIf { isFresh(it) }
-    suspend fun sleepOnce(): List<SleepEntry> = db.sleep().allOnce().map(SleepRow::toEntry)
+    private suspend fun openNight(): SleepEntry? =
+        db.sleep().open()?.toEntry()?.takeIf { e -> e.isMain && isFresh(e) }
+
+    suspend fun sleepOnce(): List<SleepEntry> = sleepEntries(db.sleep().allOnce())
 
     private val _wakePrompt = MutableStateFlow<SleepPrompt?>(null)
 
     /** The "Good morning" dialog to show, if any. */
     val wakePrompt: StateFlow<SleepPrompt?> = _wakePrompt
 
-    /** One night per morning: a night saved for a morning that already has one replaces it. */
+    /**
+     * Saves a sleep. One main night per morning: a night saved for a morning that already has one
+     * replaces it (the dialogs warn about that first). Naps never replace anything. Delete+put run
+     * in one transaction, so the log can never be left without either. An invalid sleep (wake
+     * before bed, future times, absurd length) throws instead of being stored.
+     */
     suspend fun saveSleep(e: SleepEntry) {
-        sleepOnce().filter { it.id != e.id && it.date == e.date }.forEach { db.sleep().delete(it.id) }
-        db.sleep().put(e.toRow())
+        val now = java.time.LocalDateTime.now()
+        sleepValidationError(e, now)?.let { throw IllegalArgumentException("sleep: $it") }
+        val entry = e.withKind
+        db.withTransaction {
+            val all = sleepEntries(db.sleep().allOnce())
+            if (entry.isMain)
+                all.filter { it.id != entry.id && it.isMain && it.date == entry.date }
+                    .forEach { db.sleep().delete(it.id) }
+            db.sleep().put(entry.toRow())
+        }
+        settings.setWakeSnoozedUntil(0)
         sleepChanged()
     }
+
     suspend fun deleteSleep(id: String) { db.sleep().delete(id); sleepChanged() }
 
     /** "Going to sleep": opens the night (an open one is moved to the new time). */
     suspend fun goToBed(at: java.time.LocalDateTime, source: String = "button") {
         val open = openNight()
-        saveSleep(SleepEntry(id = open?.id ?: java.util.UUID.randomUUID().toString(), bed = at, wake = null, source = source))
+        saveSleep(
+            SleepEntry(
+                id = open?.id ?: java.util.UUID.randomUUID().toString(),
+                bed = at, wake = null, source = source, kind = "night",
+            )
+        )
     }
 
     /** Woke up: closes the open night, or logs a new one. [bedSource] says where [bed] came from. */
     suspend fun wakeUp(wake: java.time.LocalDateTime, bed: java.time.LocalDateTime?, bedSource: String) {
         val open = openNight()
         val source = if (open != null && bed == open.bed) open.source else bedSource
-        saveSleep(SleepEntry(id = open?.id ?: java.util.UUID.randomUUID().toString(), bed = bed, wake = wake, source = source))
+        saveSleep(
+            SleepEntry(
+                id = open?.id ?: java.util.UUID.randomUUID().toString(),
+                bed = bed, wake = wake, source = source, kind = "night",
+            )
+        )
         _wakePrompt.value = null
     }
 
     /** What the wake-up dialog starts with: the logged bedtime, else the usual one (last 7 nights). */
     suspend fun wakeDefaults(now: java.time.LocalDateTime = java.time.LocalDateTime.now()): SleepPrompt {
-        openNight()?.let { return SleepPrompt(it.bed, "button") }
+        openNight()?.let { return SleepPrompt(it.bed, it.source) }
         val usual = usualBed(sleepOnce()) ?: return SleepPrompt(null, "none")
         return SleepPrompt(bedBefore(usual, now), "usual")
     }
 
     /** Shows the wake-up dialog now (the morning notification, the "I woke up" row). */
-    suspend fun askWake() { _wakePrompt.value = wakeDefaults() }
+    suspend fun askWake() {
+        settings.setWakeAsked(System.currentTimeMillis())
+        _wakePrompt.value = wakeDefaults()
+    }
 
-    fun dismissWake() { _wakePrompt.value = null }
+    /** Closes the dialog without saving and postpones the morning question until tomorrow. */
+    suspend fun dismissWake() {
+        _wakePrompt.value = null
+        val until = java.time.LocalDate.now().plusDays(1).atStartOfDay()
+        settings.setWakeSnoozedUntil(until.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
+    }
 
     /**
-     * The app came to the screen. After [gapHours] or more without it the user probably slept:
-     * ask when they woke up, unless that night is already logged.
+     * The app came to the screen. The morning question is due when [sleepState] says so and it was
+     * not postponed\--a deterministic check on the log, not a guess from how long the app was away.
+     * As a secondary trigger, coming back after hours away with no wake-up logged since then also
+     * asks (the user may have slept past the usual wake-up).
      */
     suspend fun onAppShown(nowMs: Long = System.currentTimeMillis(), gapHours: Int = 6) {
         val last = settings.lastSeen()
         settings.setLastSeen(nowMs)
-        if (last <= 0 || nowMs - last < gapHours * 3600_000L) return
-        val lastTime = java.time.Instant.ofEpochMilli(last).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()
-        val woke = sleepOnce().mapNotNull { it.wake }.maxOrNull()
-        if (woke != null && woke.isAfter(lastTime)) return
-        askWake()
+        val now = java.time.LocalDateTime.now()
+        val nights = sleepOnce()
+        val state = sleepState(nights, now)
+        val snoozed = settings.wakeSnoozedUntil()
+        val due = state == SleepState.NEED_WAKE && nowMs >= snoozed
+        val gap = last > 0 && nowMs - last >= gapHours * 3600_000L
+        val gapDue = gap && state != SleepState.FINISHED && state != SleepState.ASLEEP && nowMs >= snoozed &&
+            (sleepOnce().mapNotNull { it.wake }.maxOrNull()?.isAfter(
+                java.time.Instant.ofEpochMilli(last).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()
+            ) != true)
+        if (due || gapDue) askWake()
     }
 
     suspend fun onAppHidden() = settings.setLastSeen(System.currentTimeMillis())
@@ -331,7 +376,12 @@ class Repository(private val context: Context, val db: Db, val settings: Setting
 
         val byDay = entries.groupBy { it.date }
         val allNights = sleepOnce()
-        val nights = allNights.filter { !it.date.isBefore(from) && !it.date.isAfter(today) }.groupBy { it.date }
+        val nights = allNights
+            .filter { !it.date.isBefore(from) && !it.date.isAfter(today) && it.isMain }
+            .groupBy { it.date }
+        val naps = allNights
+            .filter { !it.date.isBefore(from) && !it.date.isAfter(today) && !it.isMain && it.minutes != null }
+            .groupBy { it.date }
         val days = (byDay.keys + activity.keys + nights.keys).toSortedSet().joinToString("\n\n") { d ->
             val list = byDay[d].orEmpty().sortedBy { it.time }
             val t = list.fold(Totals()) { a, e -> a + e.totals }
@@ -345,7 +395,11 @@ class Repository(private val context: Context, val db: Db, val settings: Setting
                 }
                 for (n in nights[d].orEmpty()) {
                     append("; slept ${n.bed?.toLocalTime()?.toString()?.take(5) ?: "?"}→${n.wake?.toLocalTime()?.toString()?.take(5) ?: "still asleep"}")
-                    n.minutes?.let { append(" (${it.hm()} h)") }
+                    n.minutes?.let { append(" (${it.hm()})") }
+                }
+                for (n in naps[d].orEmpty()) {
+                    append("; nap ${n.bed?.toLocalTime()?.toString()?.take(5) ?: "?"}→${n.wake?.toLocalTime()?.toString()?.take(5) ?: "still asleep"}")
+                    n.minutes?.let { append(" (${it.hm()})") }
                 }
                 nutrientLine(t.nutrients).takeIf { it.isNotEmpty() }?.let { append("\n  nutrients: ").append(it) }
                 for (e in list) {
@@ -406,7 +460,17 @@ ${days.ifEmpty { "empty" }}
         val data = importDiary(text)
         db.entries().putAll(data.entries.map { it.toRow() })
         data.weights.forEach { db.weights().put(WeightRow(it.id, it.date.toString(), it.kg)) }
-        data.sleep.forEach { db.sleep().put(it.toRow()) }
+        // Sleep goes through the same rules as a manual save: one main night per morning, so a
+        // backup from another device cannot duplicate nights; invalid rows are skipped, not stored.
+        val now = java.time.LocalDateTime.now()
+        db.withTransaction {
+            val existing = sleepEntries(db.sleep().allOnce()).associateBy { it.date to it.isMain }
+            data.sleep.filter { sleepValidationError(it, now) == null }.forEach { e ->
+                val entry = e.withKind
+                if (entry.isMain) existing[entry.date to true]?.let { db.sleep().delete(it.id) }
+                db.sleep().put(entry.toRow())
+            }
+        }
         data.gym?.let { gym.restore(it) }
         if (data.sleep.isNotEmpty()) sleepChanged()
         data.targets?.let { t -> settings.update { it.copy(targets = it.targets.copy(manual = true, kcal = t.kcal, protein = t.protein, carbs = t.carbs, fat = t.fat)) } }

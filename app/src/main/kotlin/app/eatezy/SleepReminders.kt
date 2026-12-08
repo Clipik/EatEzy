@@ -69,7 +69,11 @@ object SleepReminders {
     /** Evening: only when the bedtime for tonight is not logged yet. */
     suspend fun evening(context: Context, repo: Repository) {
         val now = LocalDateTime.now()
-        val logged = repo.sleepOnce().any { e -> e.bed != null && Duration.between(e.bed, now).abs().toHours() < 6 }
+        // Tonight's bedtime is an open main night, or any main night whose morning is tomorrow:
+        // a nap this afternoon must not silence the evening reminder.
+        val logged = repo.sleepOnce().any { e ->
+            e.isMain && e.bed != null && (e.date == now.toLocalDate().plusDays(1) || isFresh(e, now))
+        }
         if (logged) return
         val ru = language(repo.settings.now()) == "ru"
         show(
@@ -84,7 +88,8 @@ object SleepReminders {
     /** Morning: only when the wake-up of this night is not logged yet. */
     suspend fun morning(context: Context, repo: Repository) {
         val now = LocalDateTime.now()
-        val woke = repo.sleepOnce().any { e -> e.wake != null && Duration.between(e.wake, now).abs().toHours() < 10 }
+        // This morning's main wake-up: a nap before noon (or yesterday's) is not it.
+        val woke = repo.sleepOnce().any { e -> e.isMain && e.wake != null && e.date == now.toLocalDate() }
         if (woke) return
         val ru = language(repo.settings.now()) == "ru"
         show(
@@ -101,9 +106,16 @@ object SleepReminders {
     suspend fun wokeNow(repo: Repository) {
         val now = LocalDateTime.now().withSecond(0).withNano(0)
         val nights = repo.sleepOnce()
-        val open = nights.firstOrNull { it.wake == null && isFresh(it, now) }
+        val open = nights.firstOrNull { it.isMain && it.wake == null && isFresh(it, now) }
         if (open != null) repo.wakeUp(now, open.bed, open.source)
         else repo.wakeUp(now, usualBed(nights)?.let { bedBefore(it, now) }, "usual")
+    }
+
+    /** Whether sleep notifications can actually be shown (POST_NOTIFICATIONS granted). */
+    fun notificationsAllowed(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
     private fun action(context: Context, action: String, title: String): Notification.Action {

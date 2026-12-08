@@ -239,7 +239,7 @@ fun BarChart(values: List<Pair<LocalDate, Double>>, target: Double?, color: Colo
     }
 }
 
-private fun dayShort(d: LocalDate): String {
+fun dayShort(d: LocalDate): String {
     val names = if (Lang.current == "ru") listOf("пн", "вт", "ср", "чт", "пт", "сб", "вс") else listOf("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
     return names[d.dayOfWeek.value - 1]
 }

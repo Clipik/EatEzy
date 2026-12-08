@@ -1,17 +1,23 @@
 package app.eatezy
 
 import app.eatezy.data.SleepEntry
+import app.eatezy.data.SleepState
 import app.eatezy.data.averageClock
 import app.eatezy.data.bedBefore
 import app.eatezy.data.eveningReminder
 import app.eatezy.data.exportDiary
 import app.eatezy.data.importDiary
+import app.eatezy.data.isMainSleep
 import app.eatezy.data.morningReminder
 import app.eatezy.data.nearest
+import app.eatezy.data.sleepState
+import app.eatezy.data.sleepValidationError
 import app.eatezy.data.Targets
 import app.eatezy.data.usualBed
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -80,6 +86,118 @@ class SleepTest {
         assertEquals(LocalDate.of(2026, 11, 28), SleepEntry(bed = LocalDateTime.of(2026, 11, 27, 23, 0), wake = null).date)
     }
 
+    private fun napAt(day: Int, bed: String, mins: Long): SleepEntry {
+        val b = LocalDate.of(2026, 11, day).atTime(LocalTime.parse(bed))
+        return SleepEntry(bed = b, wake = b.plusMinutes(mins), kind = "nap")
+    }
+
+    @Test fun napIsNotANight() {
+        val nap = napAt(28, "15:00", 60)
+        assertFalse(nap.isMain)
+        assertEquals(LocalDate.of(2026, 11, 28), nap.date)
+        // Legacy rows without kind: a short daytime sleep is a nap, a long one is a night.
+        assertFalse(isMainSleep(LocalDateTime.of(2026, 11, 28, 15, 0), LocalDateTime.of(2026, 11, 28, 16, 0)))
+        assertTrue(isMainSleep(LocalDateTime.of(2026, 11, 28, 13, 0), LocalDateTime.of(2026, 11, 28, 21, 0)))
+        assertTrue(isMainSleep(LocalDateTime.of(2026, 11, 27, 23, 0), LocalDateTime.of(2026, 11, 28, 7, 0)))
+        // Naps do not teach the usual times and do not count towards the reminders.
+        val nights = listOf(night(27, "23:40", "07:55")) + (1..3).map { napAt(26 + it, "15:00", 45) }
+        assertEquals(LocalTime.of(23, 40), usualBed(nights))
+        assertEquals(1, app.eatezy.data.completeNights(nights))
+        assertEquals(LocalTime.of(22, 30), eveningReminder(nights))
+    }
+
+    @Test fun usualTimesIgnoreFilledInBedtimes() {
+        // A night whose bedtime came from the average must not pull the average towards itself.
+        val real = night(27, "23:00", "07:00")
+        val filled = SleepEntry(bed = LocalDateTime.of(2026, 11, 27, 23, 0), wake = LocalDateTime.of(2026, 11, 28, 7, 0), source = "usual")
+        assertEquals(LocalTime.of(23, 0), usualBed(listOf(real, filled)))
+        assertNull(usualBed(listOf(filled)))
+    }
+
+    @Test fun validationRejectsBrokenSleeps() {
+        val now = LocalDateTime.of(2026, 11, 28, 20, 0)
+        assertNull(sleepValidationError(night(28, "23:40", "07:55"), LocalDateTime.of(2026, 11, 28, 20, 0)))
+        assertEquals("empty", sleepValidationError(SleepEntry(bed = null, wake = null), now))
+        assertEquals(
+            "wake before bed",
+            sleepValidationError(
+                SleepEntry(bed = LocalDateTime.of(2026, 11, 28, 7, 0), wake = LocalDateTime.of(2026, 11, 28, 6, 0)),
+                now,
+            ),
+        )
+        assertEquals(
+            "wake in the future",
+            sleepValidationError(
+                SleepEntry(bed = LocalDateTime.of(2026, 11, 27, 23, 0), wake = LocalDateTime.of(2026, 11, 28, 21, 0)),
+                now,
+            ),
+        )
+        assertEquals(
+            "too long",
+            sleepValidationError(
+                SleepEntry(bed = LocalDateTime.of(2026, 11, 27, 1, 0), wake = LocalDateTime.of(2026, 11, 28, 2, 0), kind = "night"),
+                LocalDateTime.of(2026, 11, 28, 12, 0),
+            ),
+        )
+        // A 6-hour daytime sleep is not a nap: too long for the 4 h nap cap.
+        assertEquals(
+            "too long",
+            sleepValidationError(
+                SleepEntry(bed = LocalDateTime.of(2026, 11, 28, 10, 0), wake = LocalDateTime.of(2026, 11, 28, 16, 0), kind = "nap"),
+                now,
+            ),
+        )
+    }
+
+    @Test fun sleepStateFollowsTheLog() {
+        val sat = night(28, "23:40", "07:55")
+        val satAt = LocalDateTime.of(2026, 11, 28, 12, 0)
+        // Open night (bedtime logged, no wake-up): asleep.
+        val open = SleepEntry(bed = LocalDateTime.of(2026, 11, 28, 23, 0), wake = null, kind = "night")
+        assertEquals(SleepState.ASLEEP, sleepState(listOf(sat, open), LocalDateTime.of(2026, 11, 29, 2, 0)))
+        // Morning, wake-up not logged: the question is due.
+        assertEquals(SleepState.NEED_WAKE, sleepState(listOf(sat), LocalDateTime.of(2026, 11, 29, 9, 0)))
+        // Wake-up logged this morning: finished (no repeated question).
+        assertEquals(SleepState.FINISHED, sleepState(listOf(sat, night(29, "23:40", "07:30")), LocalDateTime.of(2026, 11, 29, 15, 0)))
+        // Still night, nothing logged for this morning yet: awake, not due.
+        assertEquals(SleepState.AWAKE, sleepState(listOf(sat), LocalDateTime.of(2026, 11, 29, 2, 0)))
+        // A noon wake-up: the question is not due before the usual wake-up time.
+        val noon = listOf(night(28, "02:00", "11:05"))
+        assertEquals(SleepState.AWAKE, sleepState(noon, LocalDateTime.of(2026, 11, 29, 10, 0)))
+        assertEquals(SleepState.NEED_WAKE, sleepState(noon, LocalDateTime.of(2026, 11, 29, 12, 0)))
+        // A nap does not finish the morning.
+        assertEquals(SleepState.NEED_WAKE, sleepState(listOf(sat, napAt(29, "13:00", 30)), LocalDateTime.of(2026, 11, 29, 15, 0)))
+    }
+
+    @Test fun openNightOlderThanTwentyHoursIsForgotten() {
+        val old = SleepEntry(bed = LocalDateTime.of(2026, 11, 26, 23, 0), wake = null, kind = "night")
+        assertFalse(app.eatezy.data.isFresh(old, LocalDateTime.of(2026, 11, 28, 12, 0)))
+        // A bedtime in the future is not a fresh open night either.
+        val future = SleepEntry(bed = LocalDateTime.of(2026, 11, 28, 23, 0), wake = null, kind = "night")
+        assertFalse(app.eatezy.data.isFresh(future, LocalDateTime.of(2026, 11, 28, 20, 0)))
+    }
+
+    @Test fun reportSeparatesNapsAndOpenNight() {
+        val finished = night(27, "23:40", "07:55")
+        val open = SleepEntry(bed = LocalDateTime.of(2026, 11, 27, 23, 10), wake = null, kind = "night")
+        val nap = napAt(27, "15:00", 40)
+        val r = app.eatezy.data.aiReport(
+            LocalDate.of(2026, 11, 26), LocalDate.of(2026, 11, 28), emptyList(), emptyList(), emptyMap(),
+            app.eatezy.data.Prefs(), ru = true, now = LocalDateTime.of(2026, 11, 28, 9, 0),
+            sleep = listOf(finished, open, nap),
+        )
+        assertTrue(r, r.contains("дневной сон") && r.contains("Дневной сон"))
+        assertTrue(r, r.contains("ночь ещё идёт"))
+        // The open night is listed for its morning, but not counted as a logged night.
+        assertTrue(r, r.contains("записано ночей 1"))
+    }
+
+    @Test fun napSurvivesBackup() {
+        val nap = napAt(28, "15:00", 45)
+        val back = importDiary(exportDiary(emptyList(), emptyList(), Targets(), listOf(nap))).sleep
+        assertEquals(listOf(nap.copy(kind = "nap")), back)
+    }
+
     @Test fun usualBedIsLastSevenNights() {
         val old = (1..5).map { night(it, "21:00", "06:00") }
         val recent = (10..16).map { night(it, "23:00", "07:00") }
@@ -103,7 +221,7 @@ class SleepTest {
     @Test fun sleepSurvivesBackup() {
         val n = night(28, "23:40", "07:55")
         val back = importDiary(exportDiary(emptyList(), emptyList(), Targets(), listOf(n))).sleep
-        assertEquals(listOf(n.copy(source = n.source)), back)
+        assertEquals(listOf(n.withKind), back)
     }
 
     @Test fun reportHasSleep() {

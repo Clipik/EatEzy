@@ -49,10 +49,31 @@ data class WeightRow(@PrimaryKey val id: String, val date: String, val kg: Doubl
 data class ChatRow(@PrimaryKey(autoGenerate = true) val id: Long, val fromUser: Boolean, val text: String, val at: Long)
 
 @Entity(tableName = "sleep", indices = [Index("bed"), Index("wake")])
-data class SleepRow(@PrimaryKey val id: String, val bed: String?, val wake: String?, val source: String)
+data class SleepRow(
+    @PrimaryKey val id: String,
+    val bed: String?,
+    val wake: String?,
+    val source: String,
+    /** "night" or "nap"; null on rows saved before the split (kind derived from the times). */
+    val kind: String? = null,
+)
 
-fun SleepEntry.toRow() = SleepRow(id, bed?.toString(), wake?.toString(), source)
-fun SleepRow.toEntry() = SleepEntry(id, bed?.let(java.time.LocalDateTime::parse), wake?.let(java.time.LocalDateTime::parse), source)
+fun SleepEntry.toRow() = SleepRow(id, bed?.toString(), wake?.toString(), source, withKind.kind)
+
+/**
+ * A legacy row with both ends null (or unparseable times) has no meaning; it is dropped here so it
+ * can never crash [SleepEntry.date] or poison the averages. Null is also the "skip this row" signal
+ * for [sleepEntries], which filters it out of every list the app sees.
+ */
+fun SleepRow.toEntry(): SleepEntry? {
+    val bed = bed?.let { runCatching { java.time.LocalDateTime.parse(it) }.getOrNull() }
+    val wake = wake?.let { runCatching { java.time.LocalDateTime.parse(it) }.getOrNull() }
+    if (bed == null && wake == null) return null
+    return SleepEntry(id, bed, wake, source, kind)
+}
+
+/** Rows to entries, dropping the meaningless ones (see [toEntry]). */
+fun sleepEntries(rows: List<SleepRow>): List<SleepEntry> = rows.mapNotNull { it.toEntry() }
 
 fun FoodEntry.toRow() = EntryRow(
     id, date.toString(), time.toString(), meal.key, name, emoji, photo, grams, kcal, protein, carbs, fat,
@@ -264,7 +285,7 @@ interface GymDao {
     @Query("DELETE FROM gym_sup") suspend fun clearSup()
 }
 
-@Database(entities = [EntryRow::class, WeightRow::class, ChatRow::class, SleepRow::class, ExerciseRow::class, WorkoutRow::class, SetRow::class, ProgramRow::class, GymNoteRow::class, SupRow::class], version = 5, exportSchema = false)
+@Database(entities = [EntryRow::class, WeightRow::class, ChatRow::class, SleepRow::class, ExerciseRow::class, WorkoutRow::class, SetRow::class, ProgramRow::class, GymNoteRow::class, SupRow::class], version = 6, exportSchema = false)
 abstract class Db : RoomDatabase() {
     abstract fun entries(): EntryDao
     abstract fun weights(): WeightDao
@@ -308,6 +329,13 @@ abstract class Db : RoomDatabase() {
             }
         }
 
-        fun open(context: Context): Db = Room.databaseBuilder(context, Db::class.java, "eatezy.db").addMigrations(V1_2, V2_3, V3_4, V4_5).build()
+        private val V5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                // Night vs nap: old rows keep kind NULL and derive it from their times.
+                db.execSQL("ALTER TABLE `sleep` ADD COLUMN `kind` TEXT")
+            }
+        }
+
+        fun open(context: Context): Db = Room.databaseBuilder(context, Db::class.java, "eatezy.db").addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6).build()
     }
 }

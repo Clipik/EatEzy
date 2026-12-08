@@ -1,26 +1,53 @@
 package app.eatezy.data
 
 import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 
-/** Defaults for the wake-up dialog; [source] is "button" (logged), "usual" (average) or "none". */
+/**
+ * Defaults for the wake-up dialog; [source] is the source of [bed] ("button"/"notification" when it
+ * was actually logged, "usual" when it is the usual bedtime, "none" when there is none).
+ */
 data class SleepPrompt(val bed: LocalDateTime?, val source: String)
 
-/** A night still open for longer than this was forgotten, not slept. */
-fun isFresh(e: SleepEntry, now: LocalDateTime = LocalDateTime.now()): Boolean =
-    e.bed != null && Duration.between(e.bed, now).toHours() < 20
+/** The state of the current main sleep, derived from the log: what the home screen should offer. */
+enum class SleepState { AWAKE, ASLEEP, NEED_WAKE, FINISHED }
 
-/** Newest nights first, the last [n] that have a bedtime / a wake-up. */
-private fun recent(nights: List<SleepEntry>, n: Int) = nights.sortedByDescending { it.wake ?: it.bed }.take(n)
+const val MAX_NIGHT_HOURS = 20L
 
-/** Usual bedtime: average clock time of the last 7 logged bedtimes; null when there are none. */
-fun usualBed(nights: List<SleepEntry>): LocalTime? = averageClock(recent(nights.filter { it.bed != null }, 7).map { it.bed!!.toLocalTime() })
+/** A still-open bedtime belongs to the current night while it is younger than [MAX_NIGHT_HOURS]. */
+fun isFresh(e: SleepEntry, now: LocalDateTime = LocalDateTime.now()): Boolean {
+    val bed = e.bed ?: return false
+    if (bed.isAfter(now)) return false
+    return Duration.between(bed, now).toHours() < MAX_NIGHT_HOURS
+}
 
-fun usualWake(nights: List<SleepEntry>): LocalTime? = averageClock(recent(nights.filter { it.wake != null }, 7).map { it.wake!!.toLocalTime() })
+/** Newest sleeps first (by when they ended, or began while still going). */
+private fun recent(nights: List<SleepEntry>) = nights.sortedByDescending { it.wake ?: it.bed }
 
-/** Nights that count for the reminders' times (with both ends). */
-fun completeNights(nights: List<SleepEntry>) = nights.count { it.minutes != null }
+/**
+ * Main sleeps that teach the usual times: finished nights of plausible length. A bedtime filled
+ * in from the usual one would pull the average towards itself, so [usualBed] additionally drops
+ * those; a wake-up-only night (bedtime unknown) still teaches the usual wake-up.
+ */
+fun usualNights(nights: List<SleepEntry>) =
+    nights.filter { it.isMain && it.minutes != null }
+
+/**
+ * Usual bedtime: average clock of the last 7 finished main nights whose bedtime was actually
+ * logged (a bedtime filled in from the usual one must not teach itself). Null when there are none\--
+ * a wake-up-only night has no bedtime to average.
+ */
+fun usualBed(nights: List<SleepEntry>): LocalTime? =
+    averageClock(recent(usualNights(nights).filter { it.bed != null && it.source != "usual" }).take(7).map { it.bed!!.toLocalTime() })
+
+/** Usual wake-up of the last 7 main nights (a wake-up without a bedtime still counts here). */
+fun usualWake(nights: List<SleepEntry>): LocalTime? =
+    averageClock(recent(nights.filter { it.isMain && it.wake != null }).take(7).map { it.wake!!.toLocalTime() })
+
+/** Main sleeps with both ends: the count the reminders' times are based on. */
+fun completeNights(nights: List<SleepEntry>) = nights.count { it.isMain && it.minutes != null }
 
 /** The latest moment at [time] before [before] (a bedtime the night before a wake-up). */
 fun bedBefore(time: LocalTime, before: LocalDateTime): LocalDateTime {
@@ -40,15 +67,38 @@ fun eveningReminder(nights: List<SleepEntry>): LocalTime =
 fun morningReminder(nights: List<SleepEntry>): LocalTime =
     usualWake(nights)?.takeIf { completeNights(nights) >= 3 }?.plusMinutes(15) ?: LocalTime.of(8, 15)
 
+/** The moment this morning's night starts to count as over: usual wake-up + 3 h (noon when unknown). */
+fun dayStartsAt(nights: List<SleepEntry>): LocalTime = usualWake(nights)?.plusHours(3) ?: LocalTime.NOON
+
 /**
- * The latest day whose night is over. Before the usual wake-up (+3 h; noon when unknown) today's
- * night is still going, even when the user has not gone to bed yet: it is not a missed night.
+ * The latest day whose main night is over. Before the day starts (see [dayStartsAt]) today's night
+ * is still going\--even when the user has not gone to bed yet: it is not a missed night.
  */
-fun lastSleepDay(nights: List<SleepEntry>, now: LocalDateTime = LocalDateTime.now()): java.time.LocalDate {
+fun lastSleepDay(nights: List<SleepEntry>, now: LocalDateTime = LocalDateTime.now()): LocalDate {
     val today = now.toLocalDate()
-    if (nights.any { it.date == today && it.wake != null }) return today
-    val dayStarts = usualWake(nights)?.plusHours(3) ?: LocalTime.NOON
-    return if (now.toLocalTime() >= dayStarts) today else today.minusDays(1)
+    if (nights.any { it.isMain && it.date == today && it.wake != null }) return today
+    return if (now.toLocalTime() >= dayStartsAt(nights)) today else today.minusDays(1)
+}
+
+/**
+ * One state for the whole app (home row, dialogs, prompts):
+ *  - [SleepState.ASLEEP]: the main night is open (bedtime logged, no wake-up yet);
+ *  - [SleepState.NEED_WAKE]: the night is over (usual wake-up passed) but its wake-up is not logged\--
+ *    the morning question is due;
+ *  - [SleepState.FINISHED]: today's main wake-up is logged;
+ *  - [SleepState.AWAKE]: otherwise (the evening has not come yet, or the new day has not started).
+ */
+fun sleepState(nights: List<SleepEntry>, now: LocalDateTime = LocalDateTime.now()): SleepState {
+    if (nights.any { it.isMain && it.bed != null && it.wake == null && isFresh(it, now) }) return SleepState.ASLEEP
+    val today = now.toLocalDate()
+    if (nights.any { it.isMain && it.date == today && it.wake != null }) return SleepState.FINISHED
+    val dayStarts = dayStartsAt(nights)
+    // After the usual wake-up the night that ends this morning is missing its wake-up\--
+    // unless it is still before the day starts, when the user may simply still be asleep.
+    if (now.toLocalTime() >= dayStarts) return SleepState.NEED_WAKE
+    val usualWakeT = usualWake(nights)
+    if (usualWakeT != null && !now.toLocalTime().isBefore(usualWakeT)) return SleepState.NEED_WAKE
+    return SleepState.AWAKE
 }
 
 /**
@@ -57,6 +107,44 @@ fun lastSleepDay(nights: List<SleepEntry>, now: LocalDateTime = LocalDateTime.no
  * 4 or 5 am is still going to bed.
  */
 fun bedButtonShown(nights: List<SleepEntry>, now: LocalDateTime = LocalDateTime.now()): Boolean {
+    if (nights.any { it.isMain && it.bed != null && it.wake == null && isFresh(it, now) }) return false
     if (now.hour >= 20) return true
     return lastSleepDay(nights, now) != now.toLocalDate()
+}
+
+const val MAX_NAP_MINUTES = 4 * 60L
+
+/**
+ * Why a sleep cannot be saved, or null when it can. Checked in the repository (and mirrored by the
+ * dialogs), so no caller can store a wake-up before its bedtime, a night of 30 hours, or a time
+ * from the future. A nap may be at most [MAX_NAP_MINUTES]; a night at most [MAX_NIGHT_HOURS].
+ */
+fun sleepValidationError(e: SleepEntry, now: LocalDateTime = LocalDateTime.now()): String? {
+    val bed = e.bed
+    val wake = e.wake
+    if (bed == null && wake == null) return "empty"
+    if (bed != null && bed.isAfter(now)) return "bed in the future"
+    if (wake != null && wake.isAfter(now)) return "wake in the future"
+    if (bed != null && wake != null) {
+        val minutes = Duration.between(bed, wake).toMinutes()
+        if (minutes <= 0) return "wake before bed"
+        val limit = if (e.isMain) MAX_NIGHT_HOURS * 60 else MAX_NAP_MINUTES
+        if (minutes > limit) return "too long"
+    }
+    return null
+}
+
+/**
+ * Whether [bed]..[wake] is a main sleep (the one that ends the night), as opposed to a nap.
+ * A finished sleep longer than 4 hours is a night wherever it happened; a short one is a night
+ * only when it ends in the morning (or starts in the evening).
+ */
+fun isMainSleep(bed: LocalDateTime?, wake: LocalDateTime?): Boolean {
+    if (wake != null) {
+        if (bed != null && Duration.between(bed, wake).toHours() > 4) return true
+        val hour = wake.toLocalTime().hour
+        return hour >= 20 || hour < 12
+    }
+    val b = bed ?: return false
+    return b.toLocalTime().hour >= 20 || b.toLocalTime().hour < 12
 }

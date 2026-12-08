@@ -102,7 +102,10 @@ fun importDiary(text: String): Imported {
         fun dt(k: String) = s.str(k)?.let { runCatching { java.time.LocalDateTime.parse(it) }.getOrNull() }
         val bed = dt("bed"); val wake = dt("wake")
         if (bed == null && wake == null) return@mapNotNull null
-        SleepEntry(s.str("id") ?: java.util.UUID.randomUUID().toString(), bed, wake, s.str("source") ?: "imported")
+        // A row whose times cannot both be read (wake before bed) is skipped, not imported broken\--; 
+        // the full validation happens again on save.
+        if (bed != null && wake != null && !wake.isAfter(bed)) return@mapNotNull null
+        SleepEntry(s.str("id") ?: java.util.UUID.randomUUID().toString(), bed, wake, s.str("source") ?: "imported", s.str("kind"))
     }
     val gym = root["gym"]?.let { runCatching { json.decodeFromJsonElement(GymBackup.serializer(), it).toData() }.getOrNull() }
     return Imported(entries, weights, targets, sleep, gym)
@@ -195,7 +198,7 @@ fun exportDiary(entries: List<FoodEntry>, weights: List<WeightEntry>, targets: T
             for (n in sleep.sortedBy { it.date }) addJsonObject {
                 put("id", n.id); put("date", n.date.toString())
                 n.bed?.let { put("bed", it.toString()) }; n.wake?.let { put("wake", it.toString()) }
-                n.minutes?.let { put("minutes", it) }; put("source", n.source)
+                n.minutes?.let { put("minutes", it) }; put("source", n.source); put("kind", n.withKind.kind)
             }
         }
         if (gym != null) put("gym", json.encodeToJsonElement(GymBackup.serializer(), gym.toBackup()))

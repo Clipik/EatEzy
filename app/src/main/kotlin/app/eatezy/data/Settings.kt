@@ -113,6 +113,8 @@ fun computeTargets(p: Profile, base: Targets = Targets()): Targets {
 private val Context.store by preferencesDataStore("prefs")
 private val KEY = stringPreferencesKey("prefs")
 private val LAST_SEEN = longPreferencesKey("last_seen")
+private val WAKE_SNOOZED_UNTIL = longPreferencesKey("wake_snoozed_until")
+private val WAKE_ASKED = longPreferencesKey("wake_asked")
 
 class Settings(private val context: Context) {
     val prefs: Flow<Prefs> = context.store.data.map { p ->
@@ -121,6 +123,20 @@ class Settings(private val context: Context) {
 
     /** When the app was last on screen (epoch ms), 0 if never; used to notice a night's sleep. */
     suspend fun lastSeen(): Long = context.store.data.first()[LAST_SEEN] ?: 0L
+
+    /** The wake-up question is postponed until this moment (epoch ms), 0 = not postponed. */
+    suspend fun wakeSnoozedUntil(): Long = context.store.data.first()[WAKE_SNOOZED_UNTIL] ?: 0L
+
+    suspend fun setWakeSnoozedUntil(ms: Long) {
+        context.store.edit { it[WAKE_SNOOZED_UNTIL] = ms }
+    }
+
+    /** When the wake-up question was last shown (epoch ms), 0 if never. */
+    suspend fun wakeAsked(): Long = context.store.data.first()[WAKE_ASKED] ?: 0L
+
+    suspend fun setWakeAsked(ms: Long) {
+        context.store.edit { it[WAKE_ASKED] = ms }
+    }
 
     suspend fun setLastSeen(ms: Long) {
         context.store.edit { it[LAST_SEEN] = ms }

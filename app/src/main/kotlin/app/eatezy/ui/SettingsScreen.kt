@@ -137,15 +137,27 @@ fun SettingsScreen(p: Prefs) {
             Divider()
             val context = androidx.compose.ui.platform.LocalContext.current
             val nights by repo.sleep.collectAsState(initial = emptyList())
+            val notifOffHint = if (app.eatezy.SleepReminders.notificationsAllowed(context))
+                t("Notifications are off for the app, so these will not show. Allow them in system settings.",
+                    "Уведомления приложения выключены, поэтому эти напоминания не покажутся. Разрешите их в настройках системы.")
+            else null
+            if (notifOffHint != null) {
+                Text(notifOffHint, style = T.small.copy(color = C.accent), modifier = Modifier.padding(vertical = S.s6))
+                Divider()
+            }
             for (evening in listOf(true, false)) {
                 val on = if (evening) p.sleepEvening else p.sleepMorning
                 val at = if (evening) app.eatezy.data.eveningReminder(nights) else app.eatezy.data.morningReminder(nights)
+                val learned = app.eatezy.data.completeNights(nights) >= 3
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         ListRow(
                             if (evening) t("Bedtime reminder", "Вечернее напоминание") else t("Wake-up reminder", "Утреннее напоминание"),
                             if (evening) Lucide.Moon else Lucide.Sun,
-                            subtitle = t("around ${at.hhmm()}, follows your sleep", "около ${at.hhmm()}, подстраивается под ваш сон"),
+                            subtitle = if (learned)
+                                t("around ${at.hhmm()}, follows your sleep", "около ${at.hhmm()}, подстраивается под ваш сон")
+                            else
+                                t("around ${at.hhmm()} (default, until 3 nights are logged)", "около ${at.hhmm()} (по умолчанию, пока не записан 3 ночи)"),
                             chevron = false,
                         )
                     }
