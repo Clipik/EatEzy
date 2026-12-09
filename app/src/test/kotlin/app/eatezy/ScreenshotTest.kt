@@ -2,9 +2,11 @@ package app.eatezy
 
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeDown
@@ -93,6 +95,19 @@ class ScreenshotTest {
         shot("02_add_menu")
         tap("Повторить")
         shot("02b_repeat")
+        // Search over everything ever logged: an old dish is found by a prefix, whatever the case.
+        runBlocking {
+            repo.save(
+                FoodEntry(
+                    id = "oats", date = LocalDate.now().minusDays(5), time = LocalTime.of(8, 0), meal = Meal.BREAKFAST,
+                    name = "Овсянка с бананом", grams = 250.0, kcal = 300.0, protein = 10.0, carbs = 45.0, fat = 8.0,
+                ),
+            )
+        }
+        rule.waitForIdle()
+        rule.onNode(hasSetTextAction()).performTextInput("ОВС")
+        rule.waitForIdle()
+        shot("02c_repeat_search")
     }
 
     @Test fun nutrientsSheet() {

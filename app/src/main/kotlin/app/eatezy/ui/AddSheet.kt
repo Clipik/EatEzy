@@ -279,28 +279,42 @@ private fun DescribeSheet(onClose: () -> Unit, onSend: (String) -> Unit) {
     }
 }
 
-/** Foods logged before: tabs sit at the bottom, next to the thumb. */
+/**
+ * Foods logged before: search on top, the list right under it, the tabs at the bottom next to the
+ * thumb. The list is the whole diary, not a "last N" cut, so anything ever eaten can be found
+ * and repeated.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RepeatSheet(onClose: () -> Unit, onPick: (FoodEntry) -> Unit) {
     val repo = LocalRepo.current
     var list by remember { mutableStateOf(0) }
+    var query by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = C.surface) {
-        Column(Modifier.navigationBarsPadding().padding(horizontal = S.s18).padding(bottom = S.s12)) {
+        Column(Modifier.navigationBarsPadding().imePadding().padding(horizontal = S.s18).padding(bottom = S.s12)) {
             Text(t("Repeat", "Повторить"), style = T.h2)
+            Spacer(Modifier.height(S.s12))
+            Field(
+                query, { query = it }, Modifier.fillMaxWidth(),
+                placeholder = t("Search logged food", "Поиск по записанной еде"),
+            )
             Spacer(Modifier.height(S.s6))
             val flow = remember(list) { listOf(repo.recents, repo.frequent, repo.favorites)[list] }
             val foods by flow.collectAsState(initial = emptyList())
-            if (foods.isEmpty()) Text(
-                when (list) {
-                    2 -> t("Mark foods with ♥ to see them here", "Отмечайте блюда ♥, чтобы они появились здесь")
-                    1 -> t("Foods you eat often will show up here", "Здесь появятся блюда, которые вы едите часто")
+            // Matching is done here, not in SQL: SQLite's NOCASE folds ASCII only, so "Плов" would not find "плов".
+            val shown = remember(foods, query) { searchFoods(foods, query) }
+            if (shown.isEmpty()) Text(
+                when {
+                    query.isNotBlank() -> t("Nothing found", "Ничего не найдено")
+                    list == 2 -> t("Mark foods with ♥ to see them here", "Отмечайте блюда ♥, чтобы они появились здесь")
+                    list == 1 -> t("Foods you eat often will show up here", "Здесь появятся блюда, которые вы едите часто")
                     else -> t("Nothing yet", "Пока пусто")
                 },
                 style = T.small, modifier = Modifier.padding(vertical = S.s24),
             )
-            LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                items(foods, key = { it.id }) { e -> RelogRow(e) { onPick(e); onClose() } }
+            // Takes what is left of the sheet with the keyboard open, so the field and the tabs stay put.
+            LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 420.dp)) {
+                items(shown, key = { it.id }) { e -> RelogRow(e) { onPick(e); onClose() } }
             }
             Spacer(Modifier.height(S.s12))
             Row(horizontalArrangement = Arrangement.spacedBy(S.s6)) {
@@ -310,6 +324,16 @@ private fun RepeatSheet(onClose: () -> Unit, onPick: (FoodEntry) -> Unit) {
             }
         }
     }
+}
+
+/**
+ * Foods whose name contains [query], whatever the case (any script, unlike SQL's NOCASE that folds
+ * ASCII only). Prefix hits go first; the rest keep their order, so newest-first stays newest-first.
+ */
+fun searchFoods(foods: List<FoodEntry>, query: String): List<FoodEntry> {
+    val q = query.trim().lowercase()
+    if (q.isEmpty()) return foods
+    return foods.filter { q in it.name.lowercase() }.sortedBy { if (it.name.lowercase().startsWith(q)) 0 else 1 }
 }
 
 @Composable

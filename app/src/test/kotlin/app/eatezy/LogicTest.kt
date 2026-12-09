@@ -13,6 +13,7 @@ import app.eatezy.data.Nutrients
 import app.eatezy.data.Targets
 import app.eatezy.data.exportDiary
 import app.eatezy.data.importDiary
+import app.eatezy.ui.searchFoods
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -201,5 +202,18 @@ class LogicTest {
         assertTrue(r.contains("Еда не записана"))
         assertTrue(r.contains("80.4 kg"))
         assertEquals(LocalDate.of(2026, 11, 22), app.eatezy.data.Period.WEEK.from(LocalDate.of(2026, 11, 28), null))
+    }
+
+    @Test fun repeatSearchIgnoresCaseAndPutsPrefixFirst() {
+        fun f(name: String, id: String) = FoodEntry(
+            id = id, date = LocalDate.now(), time = LocalTime.NOON, meal = Meal.LUNCH,
+            name = name, grams = 100.0, kcal = 100.0, protein = 0.0, carbs = 0.0, fat = 0.0,
+        )
+        val list = listOf(f("Салат с курицей", "a"), f("Курица гриль", "b"), f("Плов", "c"))
+        // Cyrillic case folds too ("Курица" is found by "кур"), and a name starting with the query comes first.
+        assertEquals(listOf("Курица гриль", "Салат с курицей"), searchFoods(list, " КУР ").map { it.name })
+        assertEquals(list, searchFoods(list, "   "))
+        assertEquals(emptyList<FoodEntry>(), searchFoods(list, "рыба"))
+        assertEquals(listOf("Плов"), searchFoods(list, "пло").map { it.name })
     }
 }

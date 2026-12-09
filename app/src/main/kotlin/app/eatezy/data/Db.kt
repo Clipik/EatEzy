@@ -109,8 +109,9 @@ interface EntryDao {
     @Query("SELECT * FROM entries WHERE id = :id")
     fun watch(id: String): Flow<EntryRow?>
 
-    @Query("SELECT * FROM entries WHERE status = 'OK' ORDER BY createdAt DESC LIMIT 400")
-    fun recent(): Flow<List<EntryRow>>
+    /** Every recognized entry, newest first: the whole diary, so the repeat search sees all of it. */
+    @Query("SELECT * FROM entries WHERE status = 'OK' ORDER BY createdAt DESC")
+    fun history(): Flow<List<EntryRow>>
 
     @Query("SELECT * FROM entries WHERE status = 'PENDING'")
     suspend fun pending(): List<EntryRow>

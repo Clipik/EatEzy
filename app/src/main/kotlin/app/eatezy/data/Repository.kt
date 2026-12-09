@@ -54,17 +54,17 @@ class Repository(private val context: Context, val db: Db, val settings: Setting
     fun watch(id: String): Flow<FoodEntry?> = db.entries().watch(id).map { it?.toEntry() }
     val favorites: Flow<List<FoodEntry>> = db.entries().favorites().map { it.map(EntryRow::toEntry) }
 
-    /** Distinct foods, newest first. */
-    val recents: Flow<List<FoodEntry>> = db.entries().recent().map { rows ->
-        rows.map(EntryRow::toEntry).distinctBy { it.name.lowercase() }.take(40)
+    /** Distinct foods ever logged, newest first: nothing is cut off, so the search covers the whole diary. */
+    val recents: Flow<List<FoodEntry>> = db.entries().history().map { rows ->
+        rows.map(EntryRow::toEntry).distinctBy { it.name.lowercase() }
     }
 
-    /** Foods eaten most often, most frequent first. */
-    val frequent: Flow<List<FoodEntry>> = db.entries().recent().map { rows ->
+    /** Foods eaten more than once, most frequent first; ties keep the newest-first order. */
+    val frequent: Flow<List<FoodEntry>> = db.entries().history().map { rows ->
         rows.map(EntryRow::toEntry).groupBy { it.name.lowercase() }
             .filterValues { it.size > 1 }
             .entries.sortedByDescending { it.value.size }
-            .map { it.value.first() }.take(40)
+            .map { it.value.first() }
     }
 
     suspend fun get(id: String): FoodEntry? = db.entries().get(id)?.toEntry()
