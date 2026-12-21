@@ -103,6 +103,51 @@ class LogicTest {
         assertEquals(150.0, half.ingredients[0].grams, 0.01)
     }
 
+    /** Typing an amount passes through 0 ("300" → "00" → "300"); it must not wipe the nutrition. */
+    @Test fun zeroAmountDoesNotZeroNutrition() {
+        val one = FoodEntry(
+            date = LocalDate.now(), time = LocalTime.NOON, meal = Meal.LUNCH, name = "Non Fat Milk", grams = 100.0,
+            kcal = 35.0, protein = 3.4, carbs = 5.0, fat = 0.1,
+            nutrients = mapOf("sugar_g" to 5.0),
+        ).withIngredients(listOf(Ingredient("Non Fat Milk", 300.0, 105.0, 10.2, 15.0, 0.3, mapOf("sugar_g" to 15.0))))
+        assertEquals(105.0, one.kcal, 0.01)
+        assertEquals(300.0, one.grams, 0.01)
+
+        // Ingredient field: "300" → "00" → "300"
+        val atZero = one.withIngredientGrams(0, 0.0)
+        assertEquals(105.0, atZero.kcal, 0.01)
+        assertEquals(300.0, atZero.grams, 0.01)
+        val back = atZero.withIngredientGrams(0, 300.0)
+        assertEquals(105.0, back.kcal, 0.01)
+        assertEquals(10.2, back.protein, 0.01)
+        assertEquals(15.0, back.ingredients[0].nutrients["sugar_g"]!!, 0.01)
+        val halfIng = back.withIngredientGrams(0, 150.0)
+        assertEquals(52.5, halfIng.kcal, 0.01)
+        assertEquals(150.0, halfIng.grams, 0.01)
+
+        // Amount field: "300" → "00" → "150"
+        val amountZero = one.withGrams(0.0)
+        assertEquals(105.0, amountZero.kcal, 0.01)
+        assertEquals(300.0, amountZero.ingredients[0].grams, 0.01)
+        val half = amountZero.withGrams(150.0)
+        assertEquals(52.5, half.kcal, 0.01)
+        assertEquals(150.0, half.grams, 0.01)
+        assertEquals(150.0, half.ingredients[0].grams, 0.01)
+    }
+
+    /** An entry without its own weight still scales off its ingredients when its amount is set. */
+    @Test fun weightlessEntryScalesFromIngredients() {
+        val e = FoodEntry(
+            date = LocalDate.now(), time = LocalTime.NOON, meal = Meal.LUNCH, name = "x", grams = 0.0,
+            kcal = 0.0, protein = 0.0, carbs = 0.0, fat = 0.0,
+        ).withIngredients(listOf(Ingredient("milk", 200.0, 100.0, 6.0, 10.0, 2.0)))
+        assertEquals(200.0, e.grams, 0.01)
+        val half = e.copy(grams = 0.0).withGrams(100.0)
+        assertEquals(100.0, half.grams, 0.01)
+        assertEquals(50.0, half.kcal, 0.01)
+        assertEquals(100.0, half.ingredients[0].grams, 0.01)
+    }
+
     @Test fun parsesAiAnswerWrappedInText() {
         val g = parseFoodGuess(
             """Here you go:

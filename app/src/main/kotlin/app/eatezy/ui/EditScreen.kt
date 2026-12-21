@@ -158,7 +158,7 @@ fun EditScreen(id: String, p: Prefs) {
             Panel(padding = S.s12) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(t("Amount", "Количество"), style = T.body, modifier = Modifier.weight(1f))
-                    NumberField(e.grams, { g -> edit { it.withGrams(g) } }, Modifier.width(144.dp), digits = 0, suffix = unitLabel("g"))
+                    NumberField(e.grams, { g -> if (g > 0) edit { it.withGrams(g) } }, Modifier.width(144.dp), digits = 0, suffix = unitLabel("g"))
                 }
                 Spacer(Modifier.height(S.s12))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -180,7 +180,7 @@ fun EditScreen(id: String, p: Prefs) {
                                 style = T.small,
                             )
                         }
-                        NumberField(ing.grams, { g -> edit { it.withIngredientGrams(i, g) } }, Modifier.width(108.dp), digits = 0, suffix = unitLabel("g"))
+                        NumberField(ing.grams, { g -> if (g > 0) edit { it.withIngredientGrams(i, g) } }, Modifier.width(108.dp), digits = 0, suffix = unitLabel("g"))
                         RoundIcon(Lucide.X, t("Remove", "Убрать"), size = S.s36, bg = androidx.compose.ui.graphics.Color.Transparent, tint = C.text3) {
                             edit { it.withIngredients(it.ingredients.filterIndexed { j, _ -> j != i }) }
                         }

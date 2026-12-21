@@ -106,7 +106,8 @@ object SleepReminders {
     suspend fun wokeNow(repo: Repository) {
         val now = LocalDateTime.now().withSecond(0).withNano(0)
         val nights = repo.sleepOnce()
-        val open = nights.firstOrNull { it.isMain && it.wake == null && isFresh(it, now) }
+        // A bedtime still ahead ("in 15 minutes") is planned, not a night that is going on: skip it.
+        val open = nights.firstOrNull { it.isMain && it.wake == null && isFresh(it, now) && it.bed != null && !it.bed.isAfter(now) }
         if (open != null) repo.wakeUp(now, open.bed, open.source)
         else repo.wakeUp(now, usualBed(nights)?.let { bedBefore(it, now) }, "usual")
     }
@@ -159,8 +160,8 @@ class SleepReceiver : BroadcastReceiver() {
                     SleepReminders.EVENING -> SleepReminders.evening(context, repo)
                     SleepReminders.MORNING -> SleepReminders.morning(context, repo)
                     // Saving a night also hides the notification and sets the next reminders.
-                    SleepReminders.GO_TO_BED -> repo.goToBed(LocalDateTime.now().withSecond(0).withNano(0), "notification")
-                    SleepReminders.WOKE_NOW -> SleepReminders.wokeNow(repo)
+                    SleepReminders.GO_TO_BED -> runCatching { repo.goToBed(LocalDateTime.now().withSecond(0).withNano(0), "notification") }
+                    SleepReminders.WOKE_NOW -> runCatching { SleepReminders.wokeNow(repo) }
                 }
                 SleepReminders.schedule(context, repo)
             } finally {

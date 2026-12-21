@@ -99,8 +99,13 @@ data class FoodEntry(
 
     /** Change the eaten amount; everything scales with it. */
     fun withGrams(newGrams: Double): FoodEntry {
-        if (grams <= 0.0 || newGrams <= 0.0) return copy(grams = newGrams.coerceAtLeast(0.0))
-        val f = newGrams / grams
+        // Ignore non-positive input: typing may pass through 0 (e.g. "00" on the way to "300"),
+        // and scaling by 0 would wipe the nutrition and leave nothing to scale back from.
+        if (newGrams <= 0.0) return this
+        // An entry saved without its own weight still scales off its ingredients when they have one.
+        val base = grams.takeIf { it > 0.0 } ?: ingredients.sumOf { it.grams }.takeIf { it > 0.0 }
+            ?: return copy(grams = newGrams)
+        val f = newGrams / base
         return copy(
             grams = newGrams, kcal = kcal * f, protein = protein * f, carbs = carbs * f, fat = fat * f,
             nutrients = nutrients.scaled(f), ingredients = ingredients.map { it.scaled(f) },
@@ -130,6 +135,9 @@ data class FoodEntry(
     /** Ingredient i eaten in a different amount. */
     fun withIngredientGrams(index: Int, newGrams: Double): FoodEntry {
         val ing = ingredients.getOrNull(index) ?: return this
+        // Never scale an ingredient by 0: its nutrition is stored as absolute amounts, so a zero
+        // factor erases the per-gram density for good and every later amount stays at 0 kcal.
+        if (newGrams <= 0.0) return this
         val scaled = if (ing.grams > 0) ing.scaled(newGrams / ing.grams) else ing.copy(grams = newGrams)
         return withIngredients(ingredients.toMutableList().also { it[index] = scaled })
     }

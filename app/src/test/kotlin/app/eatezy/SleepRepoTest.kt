@@ -86,4 +86,74 @@ class SleepRepoTest {
         // An afternoon nap start is not "asleep since 15:00" on the home screen.
         assertEquals(null, repo.openSleep.first())
     }
+
+    @Test fun bedtimeInAQuarterOfAnHourIsSavedAsAnOpenNight() = runBlocking {
+        val now = LocalDateTime.now().withSecond(0).withNano(0)
+        val soon = now.plusMinutes(15)
+        // "Going to bed in 15 minutes" used to fail with "sleep: bed in the future".
+        repo.goToBed(soon)
+        val open = repo.openSleep.first()
+        assertEquals(soon, open?.bed)
+        val nights = repo.sleepOnce()
+        assertEquals(1, nights.size)
+        assertTrue(app.eatezy.data.isUpcoming(nights.single(), now))
+        assertEquals(app.eatezy.data.SleepState.ASLEEP, app.eatezy.data.sleepState(nights, now))
+    }
+
+    @Test fun planningABedtimeAgainMovesTheSameNight() = runBlocking {
+        val now = LocalDateTime.now().withSecond(0).withNano(0)
+        repo.goToBed(now.plusMinutes(15))
+        val first = repo.sleepOnce().single()
+        repo.goToBed(now.plusMinutes(30))
+        val moved = repo.sleepOnce().single()
+        assertEquals(first.id, moved.id)
+        assertEquals(now.plusMinutes(30), moved.bed)
+    }
+
+    @Test fun removingAPlannedBedtimeLeavesNoNight() = runBlocking {
+        val now = LocalDateTime.now().withSecond(0).withNano(0)
+        repo.goToBed(now.plusMinutes(15))
+        repo.deleteSleep(repo.sleepOnce().single().id)
+        assertTrue(repo.sleepOnce().isEmpty())
+        assertEquals(null, repo.openSleep.first())
+    }
+
+    @Test fun aBedtimeHoursAheadIsRefused() = runBlocking {
+        var refused = false
+        try {
+            repo.goToBed(LocalDateTime.now().plusHours(6))
+        } catch (e: IllegalArgumentException) {
+            refused = true
+        }
+        assertTrue(refused)
+        assertEquals(0, repo.sleepOnce().size)
+    }
+
+    @Test fun wakeUpKeepsTheBedtimeThatWasLoggedGoingToBed() = runBlocking {
+        val now = LocalDateTime.now().withSecond(0).withNano(0)
+        // Went to bed 8 hours ago with the "Going to sleep" button; woke 20 minutes ago.
+        val bed = now.minusHours(8)
+        val wake = now.minusMinutes(20)
+        repo.goToBed(bed)
+        val prompt = repo.wakeDefaults(now)
+        assertEquals(bed, prompt.bed)
+        assertEquals("button", prompt.source)
+        // Entering the wake-up time in the morning dialog must leave the bedtime exactly as logged.
+        repo.wakeUp(wake, prompt.bed, prompt.source)
+        val night = repo.sleepOnce().single()
+        assertEquals(bed, night.bed)
+        assertEquals(wake, night.wake)
+        assertEquals("button", night.source)
+    }
+
+    @Test fun aBedtimeChangedInTheMorningDialogBecomesManual() = runBlocking {
+        val now = LocalDateTime.now().withSecond(0).withNano(0)
+        val bed = now.minusHours(8)
+        repo.goToBed(bed)
+        val prompt = repo.wakeDefaults(now)
+        repo.wakeUp(now.minusMinutes(20), prompt.bed!!.plusMinutes(10), "manual")
+        val night = repo.sleepOnce().single()
+        assertEquals(bed.plusMinutes(10), night.bed)
+        assertEquals("manual", night.source)
+    }
 }

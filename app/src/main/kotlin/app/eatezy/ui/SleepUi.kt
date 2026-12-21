@@ -48,14 +48,20 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import app.eatezy.data.SleepEntry
 import app.eatezy.data.SleepPrompt
+import app.eatezy.data.MAX_BED_AHEAD_MINUTES
 import app.eatezy.data.SleepState
 import app.eatezy.data.averageClock
 import app.eatezy.data.bedBefore
 import app.eatezy.data.bedButtonShown
+import app.eatezy.data.bedOnMorning
+import app.eatezy.data.defaultLogDay
 import app.eatezy.data.hm
 import app.eatezy.data.isFresh
-import app.eatezy.data.nearest
+import app.eatezy.data.isUpcoming
 import app.eatezy.data.lastSleepDay
+import app.eatezy.data.latestNotAfter
+import app.eatezy.data.napDefaults
+import app.eatezy.data.nearest
 import app.eatezy.data.sleepState
 import app.eatezy.data.sleepValidationError
 import app.eatezy.data.usualBed
@@ -73,6 +79,8 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+
 
 private val HM = DateTimeFormatter.ofPattern("HH:mm")
 private val DM = DateTimeFormatter.ofPattern("dd.MM")
@@ -82,16 +90,29 @@ private fun now(): LocalDateTime = LocalDateTime.now().withSecond(0).withNano(0)
 
 fun LocalTime.hhmm(): String = format(HM)
 
-/** "today" / "yesterday" / a short date, for the day a sleep belongs to. */
+/** "today" / "yesterday" / "tomorrow" / a short date, for the day a sleep belongs to. */
 private fun dayName(d: LocalDate): String = when (d) {
     LocalDate.now() -> t("today", "сегодня")
     LocalDate.now().minusDays(1) -> t("yesterday", "вчера")
+    LocalDate.now().plusDays(1) -> t("tomorrow", "завтра")
     else -> d.format(DM)
 }
 
 /** A full, unambiguous date label for a sleep: "today, Mon 8 Dec". */
 private fun dateLabel(d: LocalDate): String =
     t(d.format(DFULL), d.format(DFULL)) + " · " + dayName(d)
+
+/**
+ * A moment as clock time and day: "23:40 · yesterday" (or "23:40 · 20.12"). Never just the clock,
+ * so a bedtime that landed on another day is visible at once.
+ */
+private fun LocalDateTime.atClock(): String = toLocalTime().hhmm() + " · " + dayName(toLocalDate())
+
+/** The bedtime clock a night starts with when there is no usual one yet. */
+private val DEFAULT_BED = LocalTime.of(23, 30)
+
+/** The wake-up clock a night starts with when there is no usual one yet. */
+private val DEFAULT_WAKE = LocalTime.of(7, 30)
 
 /** Time picker in a dialog; 24 h. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -153,47 +174,54 @@ private fun DayChooser(day: LocalDate, onDay: (LocalDate) -> Unit) {
 
 /**
  * "Good morning": when did you wake up, and when did you go to bed.
- * The day is shown explicitly: you are logging the night that ended on that morning.
- * Dismissing (cross, tap outside, Back) postpones the question until tomorrow\--it will not
- * pop up again today just because the app was reopened.
+ * Both ends are absolute moments shown with their day ("23:40 · yesterday"): changing one never
+ * moves the other--only an impossible pair is reported, under the fields.
+ * The night belongs to the morning in the heading. Dismissing (cross, tap outside, Back)
+ * postpones the question until tomorrow--it will not pop up again today just because the app was
+ * reopened. [logged] are mornings that already have a finished night: saving on one replaces it.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun WakeDialog(prompt: SleepPrompt, usual: LocalTime?, onDismiss: () -> Unit, onSave: (wake: LocalDateTime, bed: LocalDateTime?, bedSource: String) -> Unit) {
+fun WakeDialog(
+    prompt: SleepPrompt,
+    usual: LocalTime?,
+    onDismiss: () -> Unit,
+    onSave: (wake: LocalDateTime, bed: LocalDateTime?, bedSource: String) -> Unit,
+    logged: Set<LocalDate> = emptySet(),
+) {
     var wake by remember { mutableStateOf(now()) }
     var wakeChoice by remember { mutableStateOf(0) }
     var bed by remember { mutableStateOf(prompt.bed) }
     var bedEdited by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<String?>(null) }
     val morning = wake.toLocalDate()
-    val error = when {
-        bed != null && !bed!!.isBefore(wake) -> t("Bedtime is after waking up - tap it to fix.", "Отбой позже подъёма - нажмите, чтобы исправить.")
-        else -> null
-    }
+    val problem = sleepValidationError(SleepEntry(bed = bed, wake = wake, kind = "night"), now())
+    val replaces = morning in logged
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = C.surface,
         title = { DialogTitle(t("Good morning", "Доброе утро"), onDismiss) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(S.s12)) {
-                Text(
-                    t("Night that ended on ${dateLabel(morning)}", "Ночь, закончившаяся ${dateLabel(morning)}"),
-                    style = T.small,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(S.s6)) {
+                    Text(t("Night that ended that morning", "Ночь, закончившаяся утром"), style = T.small)
+                    Text(dateLabel(morning), style = T.bodyBold)
+                }
                 TimeBox(
-                    t("Woke up", "Проснулся"), wake.toLocalTime().hhmm(), null, { picking = "wake" },
+                    t("Woke up", "Проснулся"), wake.atClock(), null, { picking = "wake" },
                 ) {
                     Spacer(Modifier.height(S.s6))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(S.s6), verticalArrangement = Arrangement.spacedBy(S.s6)) {
                         // "Now" is the moment of the tap, not of opening the dialog.
-                        Chip(t("Now", "Сейчас"), wakeChoice == 0, { wakeChoice = 0; wake = now() })
-                        Chip(t("15 min ago", "−15 мин"), wakeChoice == 15, { wakeChoice = 15; wake = now().minusMinutes(15) })
-                        Chip(t("30 min ago", "−30 мин"), wakeChoice == 30, { wakeChoice = 30; wake = now().minusMinutes(30) })
+                        val cur = now()
+                        Chip(t("Now", "Сейчас"), wakeChoice == 0, { wakeChoice = 0; wake = cur })
+                        Chip(t("15 min ago", "−15 мин"), wakeChoice == 15, { wakeChoice = 15; wake = cur.minusMinutes(15) })
+                        Chip(t("30 min ago", "−30 мин"), wakeChoice == 30, { wakeChoice = 30; wake = cur.minusMinutes(30) })
                         Chip(t("Other…", "Другое…"), wakeChoice == -1, { picking = "wake" })
                     }
                 }
                 TimeBox(
-                    t("Went to bed", "Лёг спать"), bed?.toLocalTime()?.hhmm() ?: t("not set", "не указано"),
+                    t("Went to bed", "Лёг спать"), bed?.atClock() ?: t("not set", "не указано"),
                     when {
                         bedEdited -> null
                         prompt.source == "button" || prompt.source == "notification" -> t("as you marked it", "как вы отметили")
@@ -203,8 +231,12 @@ fun WakeDialog(prompt: SleepPrompt, usual: LocalTime?, onDismiss: () -> Unit, on
                     { picking = "bed" },
                 )
                 val minutes = bed?.let { Duration.between(it, wake).toMinutes() }?.takeIf { it > 0 }
-                if (minutes != null) Text(t("Sleep ≈ ${minutes.hm()}", "Сон ≈ ${minutes.hm()}"), style = T.small)
-                if (error != null) Text(error, style = T.small.copy(color = C.accent))
+                if (minutes != null && problem == null) Text(t("Sleep ≈ ${minutes.hm()}", "Сон ≈ ${minutes.hm()}"), style = T.small)
+                if (replaces) Text(
+                    t("That night is already logged: saving replaces it.", "Эта ночь уже записана: сохранение заменит её."),
+                    style = T.small.copy(color = C.accent),
+                )
+                if (problem != null) Text(validationMessage(problem), style = T.small.copy(color = C.accent))
             }
         },
         confirmButton = {
@@ -213,51 +245,76 @@ fun WakeDialog(prompt: SleepPrompt, usual: LocalTime?, onDismiss: () -> Unit, on
                     val src = if (bedEdited || bed == null) "manual" else prompt.source
                     onSave(wake, bed, src)
                 },
-                enabled = error == null,
-            ) { Text(t("Save", "Сохранить"), color = if (error == null) C.accent else C.text3) }
+                enabled = problem == null,
+            ) { Text(t("Save", "Сохранить"), color = if (problem == null) C.accent else C.text3) }
         },
     )
     when (picking) {
         "wake" -> TimeDialog(t("Woke up", "Проснулся"), wake.toLocalTime(), { picking = null }) {
-            // Today, or yesterday when the time is still ahead.
-            val cur = now()
-            wake = cur.toLocalDate().atTime(it).let { w -> if (w.isAfter(cur)) w.minusDays(1) else w }
+            // The latest time that has already come: "woke at 23:50" asked at 00:20 is yesterday's.
+            wake = latestNotAfter(it, now())
             wakeChoice = -1; picking = null
         }
         "bed" -> TimeDialog(t("Went to bed", "Лёг спать"), bed?.toLocalTime() ?: usual ?: LocalTime.of(23, 0), { picking = null }) {
-            if (bed == null || bed!!.toLocalDate() == wake.toLocalDate().minusDays(1) || bed!!.isBefore(wake))
-                bed = bedBefore(it, wake)
-            else bed = wake.toLocalDate().minusDays(1).atTime(it)
-            bedEdited = true; picking = null
+            bed = bedBefore(it, wake); bedEdited = true; picking = null
         }
     }
 }
 
-/** "Going to sleep": now, a bit later or another time. Falling asleep takes a while, it is approximate. */
+/**
+ * "Going to sleep": now, in 15/30 minutes or another time. The bedtime may be a little ahead of
+ * the clock--falling asleep takes a while and the button is pressed while still up. Saving again
+ * while the night is open just moves it to the new time.
+ * [editing] is a planned bedtime that is already logged: it can be moved or removed.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun BedDialog(onDismiss: () -> Unit, onSave: (LocalDateTime) -> Unit) {
-    var at by remember { mutableStateOf(now()) }
-    var choice by remember { mutableStateOf(0) }
+fun BedDialog(
+    onDismiss: () -> Unit,
+    onSave: (LocalDateTime) -> Unit,
+    editing: LocalDateTime? = null,
+    onRemove: (() -> Unit)? = null,
+) {
+    var at by remember { mutableStateOf(editing ?: now()) }
+    var choice by remember { mutableStateOf(if (editing == null) 0 else -1) }
     var picking by remember { mutableStateOf(false) }
+    val night = SleepEntry(bed = at, wake = null, kind = "night")
+    val problem = sleepValidationError(night, now())
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = C.surface,
-        title = { DialogTitle(t("Going to sleep", "Иду спать"), onDismiss) },
+        title = { DialogTitle(if (editing == null) t("Going to sleep", "Иду спать") else t("Bedtime", "Отбой"), onDismiss) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(S.s12)) {
-                Text(t("About when you go to bed. Falling asleep takes a few minutes more, that is fine.", "Примерно, когда ложитесь. Засыпание займёт ещё 5–10 минут — это нормально."), style = T.small)
+                Text(
+                    t("About when you go to bed. It may be a little later than now - that is fine, falling asleep takes a few minutes more.",
+                        "Примерно, когда ложитесь. Можно указать время чуть позже — это нормально: засыпание займёт ещё 5–10 минут."),
+                    style = T.small,
+                )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(S.s6), verticalArrangement = Arrangement.spacedBy(S.s6)) {
                     Chip(t("Now", "Сейчас"), choice == 0, { choice = 0; at = now() })
                     Chip(t("In 15 min", "Через 15 мин"), choice == 15, { choice = 15; at = now().plusMinutes(15) })
                     Chip(t("In 30 min", "Через 30 мин"), choice == 30, { choice = 30; at = now().plusMinutes(30) })
                     Chip(t("Other…", "Другое…"), choice == -1, { picking = true })
                 }
-                TimeBox(t("Going to bed at", "Лягу в"), at.toLocalTime().hhmm(), t("Night ending ${dateLabel(at.toLocalDate().let { d -> if (at.hour >= 12) d.plusDays(1) else d })}", "Ночь, закончившаяся ${dateLabel(at.toLocalDate().let { d -> if (at.hour >= 12) d.plusDays(1) else d })}"), { picking = true })
+                TimeBox(
+                    t("Going to bed at", "Лягу в"), at.atClock(),
+                    t("Night ending ${dayName(night.date)}", "Ночь, которая закончится ${dayName(night.date)}"),
+                    { picking = true },
+                )
                 Text(t("In the morning the app will ask when you woke up.", "Утром приложение спросит время пробуждения."), style = T.small)
+                if (problem != null) Text(validationMessage(problem), style = T.small.copy(color = C.accent))
+                if (onRemove != null) Text(
+                    t("Remove the bedtime", "Убрать отбой"), style = T.body.copy(color = C.accent),
+                    modifier = Modifier.clickable(onClick = onRemove).padding(vertical = S.s6),
+                )
             }
         },
-        confirmButton = { TextButton({ onSave(at) }) { Text(t("Save", "Записать"), color = C.accent) } },
+        confirmButton = {
+            TextButton({ onSave(at) }, enabled = problem == null) {
+                Text(t("Save", "Записать"), color = if (problem == null) C.accent else C.text3)
+            }
+        },
     )
     if (picking) TimeDialog(t("Going to bed at", "Лягу в"), at.toLocalTime(), { picking = false }) {
         at = nearest(it, now()); choice = -1; picking = false
@@ -265,9 +322,12 @@ fun BedDialog(onDismiss: () -> Unit, onSave: (LocalDateTime) -> Unit) {
 }
 
 /**
- * A sleep typed in by hand or edited: the day it belongs to and both ends.
- * [kind] is preselected ("night"/"nap"); the day is an explicit date, not chips to tap through.
- * If the day already has a main night, saving replaces it\--the dialog says so.
+ * A sleep typed in by hand or edited: night or nap, the day it belongs to and both ends.
+ * The day is the morning a night ended (a nap belongs to its own day), and both ends are absolute
+ * moments shown with their day: changing the wake-up time never moves the bedtime to another day.
+ * A new night takes the usual times (the wake-up only when it has already come); a nap starts at
+ * the last 40 minutes when it is today. If the day already has a main night, saving replaces it--
+ * the dialog says so.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -281,31 +341,72 @@ fun SleepEditDialog(
     usualWakeT: LocalTime? = null,
     logged: Set<LocalDate> = emptySet(),
 ) {
-    val today = LocalDate.now()
+    val clock = now()
+    val today = clock.toLocalDate()
+    // An entry with a blank id is only a starting point ("Log sleep" continuing the open night):
+    // saving it adds a sleep, it does not overwrite the entry it was copied from.
+    val entryId = entry?.id?.takeIf { it.isNotEmpty() }
+    val startDay = entry?.date ?: lastDay
+    val bedClock = usual ?: DEFAULT_BED
+    val wakeClock = usualWakeT ?: DEFAULT_WAKE
     var nap by remember { mutableStateOf(entry != null && !entry.isMain) }
-    var morning by remember { mutableStateOf(entry?.date ?: lastDay) }
-    var wakeT by remember { mutableStateOf(entry?.wake?.toLocalTime() ?: usualWakeT ?: LocalTime.of(7, 30)) }
-    var bedT by remember { mutableStateOf(entry?.bed?.toLocalTime() ?: usual ?: LocalTime.of(23, 30)) }
-    var wakeSet by remember { mutableStateOf(entry?.wake != null) }
+    var morning by remember { mutableStateOf(startDay) }
+    // A wake-up-only night has no bedtime: it stays empty until the user sets one.
+    var bedAt by remember {
+        mutableStateOf<LocalDateTime?>(entry?.bed ?: (if (entry == null) bedOnMorning(startDay, bedClock) else null))
+    }
+    var wakeAt by remember {
+        mutableStateOf(
+            if (entry != null) entry.wake
+            else startDay.atTime(wakeClock).takeIf { !it.isAfter(clock) },
+        )
+    }
+    var bedEdited by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val wake = morning.atTime(wakeT)
-    val hasWake = wakeSet && !wake.isAfter(now())
-    val bed = if (nap) morning.atTime(bedT) else bedBefore(bedT, if (hasWake) wake else morning.atTime(12, 0))
     val candidate = SleepEntry(
-        id = entry?.id ?: "",
-        bed = bed,
-        wake = if (hasWake) wake else null,
-        source = "manual",
+        id = entryId ?: "",
+        bed = bedAt,
+        wake = wakeAt,
+        source = if (entry == null || bedEdited) "manual" else entry.source,
         kind = if (nap) "nap" else "night",
     )
-    val validation = sleepValidationError(candidate, now())
-    val futureWake = wakeSet && wake.isAfter(now())
+    val problem = sleepValidationError(candidate, clock)
     val replaces = !nap && morning != entry?.date && morning in logged
+
+    // Night <-> nap starts over with the times that fit the other kind.
+    fun setKind(toNap: Boolean) {
+        if (toNap == nap) return
+        nap = toNap
+        bedEdited = false
+        if (toNap) {
+            val (b, w) = napDefaults(morning, clock)
+            bedAt = b
+            wakeAt = w
+        } else {
+            bedAt = bedOnMorning(morning, bedClock)
+            wakeAt = morning.atTime(wakeClock).takeIf { !it.isAfter(clock) }
+        }
+    }
+
+    // Another day moves both ends with it; a wake-up that would land in the future is left open.
+    fun setDay(d: LocalDate) {
+        val delta = ChronoUnit.DAYS.between(morning, d)
+        if (delta == 0L) return
+        morning = d
+        bedAt = bedAt?.plusDays(delta)
+        val shifted = wakeAt?.plusDays(delta)
+        wakeAt = when {
+            shifted != null && !shifted.isAfter(clock) -> shifted
+            d.isBefore(today) -> d.atTime(wakeClock)
+            else -> null
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = C.surface,
-        title = { DialogTitle(if (entry == null) t("Log sleep", "Записать сон") else t("Sleep", "Сон"), onDismiss) },
+        title = { DialogTitle(if (entryId == null) t("Log sleep", "Записать сон") else t("Sleep", "Сон"), onDismiss) },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
@@ -313,44 +414,39 @@ fun SleepEditDialog(
             ) {
                 // Night or nap: the one question that decides what the day means.
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(S.s6), verticalArrangement = Arrangement.spacedBy(S.s6)) {
-                    Chip(t("Night", "Ночь"), !nap, { nap = false })
-                    Chip(t("Nap", "Дневной сон"), nap, { nap = true })
+                    Chip(t("Night", "Ночь"), !nap, { setKind(false) })
+                    Chip(t("Nap", "Дневной сон"), nap, { setKind(true) })
                 }
                 Text(
-                    if (nap) t("A nap on ${dateLabel(morning)}", "Дневной сон ${dateLabel(morning)}")
-                    else t("Night ending on the morning of ${dateLabel(morning)}", "Ночь, закончившаяся утром ${dateLabel(morning)}"),
+                    if (nap) t("A nap on that day", "Дневной сон") else t("Night that ended that morning", "Ночь, закончившаяся утром"),
                     style = T.small,
                 )
-                DayChooser(morning) { morning = it }
-                TimeBox(t("Went to bed", "Лёг спать"), bedT.hhmm() + "  " + bed.format(DM), null, { picking = "bed" })
+                DayChooser(morning) { setDay(it) }
+                TimeBox(
+                    t("Went to bed", "Лёг спать"), bedAt?.atClock() ?: t("not set", "не указано"),
+                    if (bedAt == null) t("tap to set", "нажмите, чтобы указать") else null, { picking = "bed" },
+                )
                 TimeBox(
                     t("Woke up", "Проснулся"),
-                    if (hasWake) wakeT.hhmm() else t("not yet", "ещё нет"),
-                    when {
-                        !wakeSet -> t("tap to set, or leave - saving without it keeps the sleep open", "нажмите, чтобы указать, или оставьте - без подъёма сон останется открытым")
-                        futureWake -> t("still ahead - pick another time, or clear it", "ещё не наступил - выберите другое время или уберите")
-                        else -> null
-                    },
+                    wakeAt?.atClock() ?: t("not yet", "ещё нет"),
+                    if (wakeAt == null) t("tap to set, or leave - saving without it keeps the sleep open", "нажмите, чтобы указать, или оставьте - без подъёма сон останется открытым") else null,
                     { picking = "wake" },
                 ) {
-                    if (wakeSet) Text(
+                    if (wakeAt != null) Text(
                         t("Clear wake-up", "Убрать подъём"),
                         style = T.small.copy(color = C.accent),
-                        modifier = Modifier.clickable { wakeSet = false }.padding(top = S.s6),
+                        modifier = Modifier.clickable { wakeAt = null }.padding(top = S.s6),
                     )
                 }
-                if (hasWake) Duration.between(bed, wake).toMinutes().takeIf { it > 0 }?.let {
+                if (bedAt != null && wakeAt != null) Duration.between(bedAt, wakeAt).toMinutes().takeIf { it > 0 }?.let {
                     Text(t("Sleep ≈ ${it.hm()}", "Сон ≈ ${it.hm()}"), style = T.small)
                 }
                 if (replaces) Text(
-                    t("A night ending on ${dateLabel(morning)} is already logged: saving replaces it.", "Ночь на ${dateLabel(morning)} уже записана: сохранение заменит её."),
+                    t("That night is already logged: saving replaces it.", "Эта ночь уже записана: сохранение заменит её."),
                     style = T.small.copy(color = C.accent),
                 )
-                if (validation != null) Text(
-                    validationMessage(validation),
-                    style = T.small.copy(color = C.accent),
-                )
-                if (onDelete != null && entry != null) Text(
+                if (problem != null) Text(validationMessage(problem), style = T.small.copy(color = C.accent))
+                if (onDelete != null && entryId != null) Text(
                     t("Delete", "Удалить"), style = T.body.copy(color = C.accent),
                     modifier = Modifier.clickable { confirmDelete = true }.padding(vertical = S.s6),
                 )
@@ -358,14 +454,19 @@ fun SleepEditDialog(
         },
         confirmButton = {
             TextButton(
-                { if (validation == null) onSave(candidate.copy(id = entry?.id ?: java.util.UUID.randomUUID().toString())) },
-                enabled = validation == null,
-            ) { Text(t("Save", "Сохранить"), color = if (validation == null) C.accent else C.text3) }
+                { if (problem == null) onSave(candidate.copy(id = entryId ?: java.util.UUID.randomUUID().toString())) },
+                enabled = problem == null,
+            ) { Text(t("Save", "Сохранить"), color = if (problem == null) C.accent else C.text3) }
         },
     )
     when (picking) {
-        "bed" -> TimeDialog(t("Went to bed", "Лёг спать"), bedT, { picking = null }) { bedT = it; picking = null }
-        "wake" -> TimeDialog(t("Woke up", "Проснулся"), wakeT, { picking = null }) { wakeT = it; wakeSet = true; picking = null }
+        "bed" -> TimeDialog(t("Went to bed", "Лёг спать"), bedAt?.toLocalTime() ?: bedClock, { picking = null }) {
+            bedAt = if (nap) morning.atTime(it) else bedOnMorning(morning, it)
+            bedEdited = true; picking = null
+        }
+        "wake" -> TimeDialog(t("Woke up", "Проснулся"), wakeAt?.toLocalTime() ?: wakeClock, { picking = null }) {
+            wakeAt = morning.atTime(it); picking = null
+        }
     }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
@@ -382,13 +483,14 @@ fun SleepEditDialog(
 private fun validationMessage(key: String): String = when (key) {
     "empty" -> t("Set at least a bedtime or a wake-up.", "Укажите хотя бы отбой или подъём.")
     "bed in the future" -> t("Bedtime has not come yet: pick another time.", "Отбой ещё не наступил: выберите другое время.")
+    "bed too far" -> t("Bedtime can be set at most ${MAX_BED_AHEAD_MINUTES / 60} hours ahead: pick a time closer to now.", "Отбой можно указать не дальше чем на ${MAX_BED_AHEAD_MINUTES / 60} ч вперёд: выберите время поближе.")
     "wake in the future" -> t("Wake-up has not come yet: pick another time or clear it.", "Подъём ещё не наступил: выберите другое время или уберите его.")
     "wake before bed" -> t("Wake-up is before bedtime: fix the times.", "Подъём раньше отбоя: исправьте время.")
     "too long" -> t("That is longer than a sleep can be: fix the times.", "Это дольше, чем бывает сон: исправьте время.")
     else -> key
 }
 
-/** Home screen row: the button/asleep/question line for the main night. */
+/** Home screen row: the button / planned bedtime / asleep / morning question line for the main night. */
 @Composable
 fun SleepHomeRow(modifier: Modifier = Modifier) {
     val repo = LocalRepo.current
@@ -396,25 +498,40 @@ fun SleepHomeRow(modifier: Modifier = Modifier) {
     val open by repo.openSleep.collectAsState(initial = null)
     val nights by repo.sleep.collectAsState(initial = emptyList())
     var bedDialog by remember { mutableStateOf(false) }
+    var editOpen by remember { mutableStateOf<SleepEntry?>(null) }
     var clock by remember { mutableStateOf(now()) }
     LaunchedEffect(Unit) { while (true) { clock = now(); kotlinx.coroutines.delay(60_000) } }
     val o = open
+    val oBed = o?.bed
     val state = sleepState(nights, clock)
     val evening = bedButtonShown(nights, clock)
     if (o == null && state != SleepState.NEED_WAKE && !evening) return
+    // A bedtime a little ahead ("in 15 minutes") is planned, not sleep yet: it can still be moved.
+    val planned = o != null && oBed != null && isUpcoming(o, clock)
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(S.radiusSmall)).border(1.dp, C.line, RoundedCornerShape(S.radiusSmall))
             .clickable {
-                if (o != null || state == SleepState.NEED_WAKE) scope.launch { repo.askWake() } else bedDialog = true
+                when {
+                    o != null && !planned -> scope.launch { repo.askWake() }
+                    o != null -> { editOpen = o; bedDialog = true }
+                    state == SleepState.NEED_WAKE -> scope.launch { repo.askWake() }
+                    else -> { editOpen = null; bedDialog = true }
+                }
             }
             .padding(horizontal = S.s12, vertical = S.s12),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(if (state == SleepState.NEED_WAKE) Lucide.Sun else Lucide.Moon, null, tint = C.text2, modifier = Modifier.size(S.s18))
+        Icon(if (o == null && state == SleepState.NEED_WAKE) Lucide.Sun else Lucide.Moon, null, tint = C.text2, modifier = Modifier.size(S.s18))
         Spacer(Modifier.width(S.s12))
         when {
-            o != null -> {
-                Text(t("Asleep since ${o.bed!!.toLocalTime().hhmm()}", "Сплю с ${o.bed!!.toLocalTime().hhmm()}"), style = T.body, modifier = Modifier.weight(1f))
+            o != null && oBed != null && planned -> {
+                val hm = oBed.toLocalTime().hhmm()
+                Text(t("Bedtime at $hm", "Лягу спать в $hm"), style = T.body, modifier = Modifier.weight(1f))
+                Text(t("Change", "Изменить"), style = T.bodyBold)
+            }
+            o != null && oBed != null -> {
+                val hm = oBed.toLocalTime().hhmm()
+                Text(t("Asleep since $hm", "Сплю с $hm"), style = T.body, modifier = Modifier.weight(1f))
                 Text(t("I woke up", "Я проснулся"), style = T.bodyBold)
             }
             state == SleepState.NEED_WAKE -> {
@@ -430,9 +547,16 @@ fun SleepHomeRow(modifier: Modifier = Modifier) {
             }
         }
     }
-    if (bedDialog) BedDialog({ bedDialog = false }) { at ->
-        bedDialog = false
-        scope.launch { repo.goToBed(at) }
+    if (bedDialog) {
+        val editing = editOpen
+        BedDialog(
+            onDismiss = { bedDialog = false; editOpen = null },
+            onSave = { at -> bedDialog = false; editOpen = null; scope.launch { runCatching { repo.goToBed(at) } } },
+            editing = editing?.bed,
+            onRemove = editing?.let { p ->
+                { bedDialog = false; editOpen = null; scope.launch { runCatching { repo.deleteSleep(p.id) } } }
+            },
+        )
     }
 }
 
@@ -445,9 +569,12 @@ fun WakePromptHost() {
     val nights by repo.sleep.collectAsState(initial = emptyList())
     val p = prompt ?: return
     androidx.compose.runtime.key(p.bed, p.source) {
-        WakeDialog(p, usualBed(nights), onDismiss = { scope.launch { repo.dismissWake() } }) { wake, bed, src ->
-            scope.launch { repo.wakeUp(wake, bed, src) }
-        }
+        WakeDialog(
+            p, usualBed(nights),
+            onDismiss = { scope.launch { repo.dismissWake() } },
+            onSave = { wake, bed, src -> scope.launch { runCatching { repo.wakeUp(wake, bed, src) } } },
+            logged = nights.filter { it.isMain && it.wake != null }.map { it.date }.toSet(),
+        )
     }
 }
 
@@ -555,12 +682,29 @@ fun SleepPanel(days: Int) {
         }
     }
     val usual = usualBed(nights)
-    if (adding) SleepEditDialog(null, usual, { adding = false }, null, { e -> adding = false; scope.launch { repo.saveSleep(e) } }, today, usualWake(nights), nights.filter { it.isMain }.map { it.date }.toSet())
+    val finishedDays = nights.filter { it.isMain && it.wake != null }.map { it.date }.toSet()
+    if (adding) {
+        // Logging the night that is still going finishes the open one: keep its bedtime (blank id =
+        // a starting point, so a nap or another night logged instead does not overwrite it).
+        val open = nights.firstOrNull { it.isMain && it.wake == null && isFresh(it, clock) }
+        SleepEditDialog(
+            open?.copy(id = ""), usual,
+            onDismiss = { adding = false },
+            onDelete = null,
+            onSave = { e -> adding = false; scope.launch { runCatching { repo.saveSleep(e) } } },
+            lastDay = defaultLogDay(nights, clock),
+            usualWakeT = usualWake(nights),
+            logged = finishedDays,
+        )
+    }
     editing?.let { e ->
         androidx.compose.runtime.key(e.id) {
-            SleepEditDialog(e, usual, { editing = null }, { editing = null; scope.launch { repo.deleteSleep(e.id) } }, onSave = { n ->
-                editing = null; scope.launch { repo.saveSleep(n) }
-            }, logged = nights.filter { it.isMain }.map { it.date }.toSet())
+            SleepEditDialog(
+                e, usual, { editing = null },
+                { editing = null; scope.launch { runCatching { repo.deleteSleep(e.id) } } },
+                onSave = { n -> editing = null; scope.launch { runCatching { repo.saveSleep(n) } } },
+                logged = finishedDays,
+            )
         }
     }
 }

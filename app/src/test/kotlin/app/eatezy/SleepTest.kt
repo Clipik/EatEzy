@@ -172,9 +172,89 @@ class SleepTest {
     @Test fun openNightOlderThanTwentyHoursIsForgotten() {
         val old = SleepEntry(bed = LocalDateTime.of(2026, 11, 26, 23, 0), wake = null, kind = "night")
         assertFalse(app.eatezy.data.isFresh(old, LocalDateTime.of(2026, 11, 28, 12, 0)))
-        // A bedtime in the future is not a fresh open night either.
-        val future = SleepEntry(bed = LocalDateTime.of(2026, 11, 28, 23, 0), wake = null, kind = "night")
+        // A bedtime days ahead is not a fresh open night either.
+        val future = SleepEntry(bed = LocalDateTime.of(2026, 11, 30, 23, 0), wake = null, kind = "night")
         assertFalse(app.eatezy.data.isFresh(future, LocalDateTime.of(2026, 11, 28, 20, 0)))
+    }
+
+    @Test fun bedtimeMayBePlannedALittleAhead() {
+        val now = LocalDateTime.of(2026, 11, 28, 23, 30)
+        // "Going to bed in 15 minutes": an open main night may start a little ahead of the clock.
+        val soon = SleepEntry(bed = now.plusMinutes(15), wake = null, kind = "night")
+        assertNull(sleepValidationError(soon, now))
+        assertTrue(app.eatezy.data.isUpcoming(soon, now))
+        assertTrue(app.eatezy.data.isFresh(soon, now))
+        assertEquals(SleepState.ASLEEP, sleepState(listOf(soon), now))
+        // The evening button is not offered twice: that bedtime is already logged.
+        assertFalse(app.eatezy.data.bedButtonShown(listOf(soon), now))
+        // Once the bedtime has come it is an ordinary open night ("asleep since ...").
+        assertFalse(app.eatezy.data.isUpcoming(soon, now.plusMinutes(15)))
+        assertTrue(app.eatezy.data.isFresh(soon, now.plusHours(1)))
+        // Too far ahead is refused, and a finished sleep or a nap cannot start in the future.
+        assertEquals(
+            "bed too far",
+            sleepValidationError(SleepEntry(bed = now.plusMinutes(app.eatezy.data.MAX_BED_AHEAD_MINUTES + 1), wake = null, kind = "night"), now),
+        )
+        assertEquals(
+            "bed in the future",
+            sleepValidationError(SleepEntry(bed = now.plusMinutes(15), wake = now.plusHours(8), kind = "night"), now),
+        )
+        assertEquals(
+            "bed in the future",
+            sleepValidationError(SleepEntry(bed = now.plusMinutes(15), wake = null, kind = "nap"), now),
+        )
+        // A nap start is not an open night on the home screen.
+        assertFalse(app.eatezy.data.isFresh(SleepEntry(bed = now.plusMinutes(15), wake = null, kind = "nap"), now))
+    }
+
+    @Test fun bedOnMorningIsAnchoredToTheMorningOnly() {
+        val morning = LocalDate.of(2026, 11, 28)
+        val evening = LocalDateTime.of(2026, 11, 28, 20, 0)
+        // The evening before for an evening clock, just after midnight for a night clock.
+        assertEquals(LocalDateTime.of(2026, 11, 27, 23, 30), app.eatezy.data.bedOnMorning(morning, LocalTime.of(23, 30)))
+        assertEquals(LocalDateTime.of(2026, 11, 28, 0, 30), app.eatezy.data.bedOnMorning(morning, LocalTime.of(0, 30)))
+        // Entering the wake-up time never moves the bedtime: the bed comes from the morning and
+        // the bed clock only, so the night stays 23:30 -> any wake-up the user picks.
+        val bed = app.eatezy.data.bedOnMorning(morning, LocalTime.of(23, 30))
+        for (wake in listOf("06:00", "07:50", "09:30", "13:00")) {
+            assertNull(sleepValidationError(SleepEntry(bed = bed, wake = morning.atTime(LocalTime.parse(wake)), kind = "night"), evening))
+        }
+        assertEquals(LocalDateTime.of(2026, 11, 27, 23, 30), bed)
+        // A wake-up before the bedtime is reported, not hidden by moving the bed to another day.
+        val late = app.eatezy.data.bedOnMorning(morning, LocalTime.of(0, 30))
+        assertEquals(
+            "wake before bed",
+            sleepValidationError(SleepEntry(bed = late, wake = morning.atTime(0, 15), kind = "night"), evening),
+        )
+    }
+
+    @Test fun wakePickerNeverLandsInTheFuture() {
+        val justAfterMidnight = LocalDateTime.of(2026, 11, 29, 0, 20)
+        // Woke at 23:50 and asked at 00:20: yesterday's 23:50.
+        assertEquals(LocalDateTime.of(2026, 11, 28, 23, 50), app.eatezy.data.latestNotAfter(LocalTime.of(23, 50), justAfterMidnight))
+        val morning = LocalDateTime.of(2026, 11, 29, 9, 0)
+        assertEquals(LocalDateTime.of(2026, 11, 29, 7, 50), app.eatezy.data.latestNotAfter(LocalTime.of(7, 50), morning))
+        assertEquals(LocalDateTime.of(2026, 11, 29, 9, 0), app.eatezy.data.latestNotAfter(LocalTime.of(9, 0), morning))
+    }
+
+    @Test fun napStartsAtTheLastFortyMinutesOrAnAfternoonSlot() {
+        val now = LocalDateTime.of(2026, 11, 28, 14, 20)
+        val (bed, wake) = app.eatezy.data.napDefaults(now.toLocalDate(), now)
+        assertEquals(LocalDateTime.of(2026, 11, 28, 13, 40), bed)
+        assertEquals(now, wake)
+        val (pastBed, pastWake) = app.eatezy.data.napDefaults(LocalDate.of(2026, 11, 26), now)
+        assertEquals(LocalDateTime.of(2026, 11, 26, 15, 0), pastBed)
+        assertEquals(LocalDateTime.of(2026, 11, 26, 15, 40), pastWake)
+    }
+
+    @Test fun logSleepStartsOnTodaysMorningWhenTheNightIsOver() {
+        val n = night(28, "23:40", "07:55")
+        // 02:00: today's night is still going, so "Log sleep" points at yesterday's morning.
+        assertEquals(LocalDate.of(2026, 11, 28), app.eatezy.data.defaultLogDay(listOf(n), LocalDateTime.of(2026, 11, 29, 2, 0)))
+        // 09:00 after the usual 07:55 wake-up: the night is over, the morning question is due...
+        assertEquals(SleepState.NEED_WAKE, sleepState(listOf(n), LocalDateTime.of(2026, 11, 29, 9, 0)))
+        // ...so logging starts on today's morning, not on yesterday's (which already has a night).
+        assertEquals(LocalDate.of(2026, 11, 29), app.eatezy.data.defaultLogDay(listOf(n), LocalDateTime.of(2026, 11, 29, 9, 0)))
     }
 
     @Test fun reportSeparatesNapsAndOpenNight() {

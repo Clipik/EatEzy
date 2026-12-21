@@ -177,6 +177,49 @@ class ScreenshotTest {
         shot("26_sup_list")
     }
 
+    /** Sleep logging: the Progress panel, "Log sleep" (night and nap) and the morning dialog. */
+    @Test fun sleepScreens() {
+        seed()
+        val now = java.time.LocalDateTime.now().withSecond(0).withNano(0)
+        // A night ending this morning - or yesterday's morning when 07:50 has not come yet.
+        val morning = if (now.toLocalTime() >= LocalTime.of(9, 0)) now.toLocalDate() else now.toLocalDate().minusDays(1)
+        runBlocking {
+            repo.saveSleep(app.eatezy.data.SleepEntry(bed = morning.minusDays(1).atTime(23, 40), wake = morning.atTime(7, 50), kind = "night"))
+            repo.saveSleep(app.eatezy.data.SleepEntry(bed = morning.minusDays(1).atTime(0, 20), wake = morning.minusDays(1).atTime(8, 5), kind = "night"))
+            repo.saveSleep(app.eatezy.data.SleepEntry(bed = morning.minusDays(1).atTime(15, 20), wake = morning.minusDays(1).atTime(16, 0), kind = "nap"))
+        }
+        rule.waitForIdle()
+        tap("Прогресс")
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Сон").fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodesWithText("Сон").onFirst().performScrollTo()
+        rule.waitForIdle()
+        shot("30_sleep_panel")
+        // The sleep panel's own "Log" button: the weight panel above has one too.
+        rule.onAllNodesWithText("Записать").onLast().performScrollTo().performClick()
+        rule.waitForIdle()
+        shot("31_sleep_log")
+        tap("Дневной сон")
+        rule.waitForIdle()
+        shot("32_sleep_nap")
+        rule.onNodeWithContentDescription("Закрыть").performClick()
+        rule.waitForIdle()
+        // A bedtime planned 15 minutes ahead: the home row shows it as planned, not "asleep".
+        tap("Главная")
+        runBlocking { repo.goToBed(now.plusMinutes(15)) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("home").performScrollToNode(androidx.compose.ui.test.hasText("Лягу спать", substring = true))
+        rule.waitForIdle()
+        shot("33_home_planned")
+        // The morning question after a night that was marked "Going to sleep" 7 h 40 min ago.
+        runBlocking {
+            repo.sleepOnce().filter { it.wake == null }.forEach { repo.deleteSleep(it.id) }
+            repo.goToBed(now.minusMinutes(7 * 60 + 40))
+            repo.askWake()
+        }
+        rule.waitForIdle()
+        shot("34_good_morning")
+    }
+
     @Test fun renderScreens() {
         seed()
         shot("01_home")
