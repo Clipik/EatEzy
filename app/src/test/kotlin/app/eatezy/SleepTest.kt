@@ -249,12 +249,50 @@ class SleepTest {
 
     @Test fun logSleepStartsOnTodaysMorningWhenTheNightIsOver() {
         val n = night(28, "23:40", "07:55")
-        // 02:00: today's night is still going, so "Log sleep" points at yesterday's morning.
-        assertEquals(LocalDate.of(2026, 11, 28), app.eatezy.data.defaultLogDay(listOf(n), LocalDateTime.of(2026, 11, 29, 2, 0)))
+        // 02:00, past the usual 23:40 and not in bed yet: logging means going to bed now.
+        assertEquals(LocalDate.of(2026, 11, 29), app.eatezy.data.defaultLogDay(listOf(n), LocalDateTime.of(2026, 11, 29, 2, 0)))
         // 09:00 after the usual 07:55 wake-up: the night is over, the morning question is due...
         assertEquals(SleepState.NEED_WAKE, sleepState(listOf(n), LocalDateTime.of(2026, 11, 29, 9, 0)))
         // ...so logging starts on today's morning, not on yesterday's (which already has a night).
         assertEquals(LocalDate.of(2026, 11, 29), app.eatezy.data.defaultLogDay(listOf(n), LocalDateTime.of(2026, 11, 29, 9, 0)))
+    }
+
+    @Test fun logSleepOpensTheNightAlreadyLogged() {
+        val sat = night(28, "23:40", "07:55")
+        // In bed after midnight, up at noon: the night belongs to Sunday, the day it ended.
+        val sun = night(29, "03:20", "12:10")
+        val nap = napAt(29, "16:00", 40)
+        val all = listOf(nap, sun, sat)
+        assertEquals(sun, app.eatezy.data.nightToLog(all, LocalDateTime.of(2026, 11, 29, 18, 0)))
+        // The evening, hours before the usual bedtime (01:30): still Sunday's night.
+        assertEquals(sun, app.eatezy.data.nightToLog(all, LocalDateTime.of(2026, 11, 29, 21, 0)))
+        // Past the usual bedtime and still up: a new night.
+        assertNull(app.eatezy.data.nightToLog(all, LocalDateTime.of(2026, 11, 30, 2, 0)))
+        // Monday's night is over but not logged: a new one, not a copy of Sunday's.
+        assertNull(app.eatezy.data.nightToLog(all, LocalDateTime.of(2026, 11, 30, 18, 0)))
+        // The night still going comes first: logging finishes it.
+        val open = SleepEntry(bed = LocalDateTime.of(2026, 11, 30, 3, 0), wake = null, kind = "night")
+        assertEquals(open, app.eatezy.data.nightToLog(all + open, LocalDateTime.of(2026, 11, 30, 11, 0)))
+        assertEquals(sat, app.eatezy.data.nightOf(all, LocalDate.of(2026, 11, 28)))
+        assertNull(app.eatezy.data.nightOf(all, LocalDate.of(2026, 11, 27)))
+    }
+
+    @Test fun atBedtimeLoggingStartsTheComingNight() {
+        fun start(n: List<SleepEntry>, day: Int, h: Int, m: Int = 0) =
+            app.eatezy.data.startingNight(n, LocalDateTime.of(2026, 11, day, h, m))
+        // Usual bedtime 01:30, usual wake-up 10:00; the night belongs to the 30th on both sides of midnight.
+        val late = listOf(night(29, "01:30", "10:00"))
+        assertNull(start(late, 29, 22))
+        assertEquals(LocalDate.of(2026, 11, 30), start(late, 30, 0, 30))
+        assertEquals(LocalDate.of(2026, 11, 30), start(late, 30, 4))
+        // Morning: the wake-up is due, not a bedtime. Afternoon: neither.
+        assertNull(start(late, 30, 10, 30))
+        assertNull(start(late, 30, 16))
+        val early = listOf(night(29, "23:00", "07:00"))
+        assertEquals(LocalDate.of(2026, 11, 30), start(early, 29, 23, 40))
+        // Already in bed: that night is continued, not started again.
+        val open = SleepEntry(bed = LocalDateTime.of(2026, 11, 29, 23, 0), wake = null, kind = "night")
+        assertNull(start(early + open, 29, 23, 40))
     }
 
     @Test fun reportSeparatesNapsAndOpenNight() {

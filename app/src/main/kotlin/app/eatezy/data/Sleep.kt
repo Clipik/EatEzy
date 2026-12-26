@@ -105,14 +105,46 @@ fun napDefaults(day: LocalDate, now: LocalDateTime = LocalDateTime.now()): Pair<
 }
 
 /**
- * The morning "Log sleep" starts on: today's when its night is over or already logged (the
- * morning question is due), otherwise the last morning that has a finished night.
+ * The morning of the night that is about to begin, when logging now most likely means "going to
+ * bed": "Going to sleep" is offered (see [bedButtonShown]) and it is no earlier than an hour before
+ * the usual bedtime. Null otherwise: during the day, and in the morning when the wake-up is due.
+ */
+fun startingNight(nights: List<SleepEntry>, now: LocalDateTime = LocalDateTime.now()): LocalDate? {
+    if (!bedButtonShown(nights, now)) return null
+    val evening = now.hour >= 20
+    if (!evening && sleepState(nights, now) == SleepState.NEED_WAKE) return null
+    val morning = if (evening) now.toLocalDate().plusDays(1) else now.toLocalDate()
+    val usual = usualBed(nights) ?: return morning
+    return morning.takeIf { !now.isBefore(bedOnMorning(morning, usual).minusHours(1)) }
+}
+
+/**
+ * The morning "Log sleep" starts on: that of the night about to begin at bedtime (see
+ * [startingNight]), today's when its night is over or already logged (the morning question is due),
+ * otherwise the last morning that has a finished night.
  */
 fun defaultLogDay(nights: List<SleepEntry>, now: LocalDateTime = LocalDateTime.now()): LocalDate {
+    startingNight(nights, now)?.let { return it }
     val today = now.toLocalDate()
     if (sleepState(nights, now) == SleepState.NEED_WAKE) return today
     return lastSleepDay(nights, now)
 }
+
+/**
+ * The main night logged for the morning of [day], or null. The day is the morning the night ended,
+ * so a bedtime after midnight and one the evening before are both found on the same day.
+ */
+fun nightOf(nights: List<SleepEntry>, day: LocalDate): SleepEntry? {
+    val there = nights.filter { it.isMain && it.date == day }
+    return there.firstOrNull { it.wake != null } ?: there.firstOrNull()
+}
+
+/**
+ * The night "Log sleep" opens with: the one still going (logging finishes it), else the one already
+ * logged for the day it starts on (logging again corrects it). Null when that night is new.
+ */
+fun nightToLog(nights: List<SleepEntry>, now: LocalDateTime = LocalDateTime.now()): SleepEntry? =
+    nights.firstOrNull { it.isMain && it.wake == null && isFresh(it, now) } ?: nightOf(nights, defaultLogDay(nights, now))
 
 /** Evening reminder: 30 min before the usual bedtime once 3 nights are logged, else 22:30. */
 fun eveningReminder(nights: List<SleepEntry>): LocalTime =
