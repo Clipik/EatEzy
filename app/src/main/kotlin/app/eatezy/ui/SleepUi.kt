@@ -62,8 +62,9 @@ import app.eatezy.data.latestNotAfter
 import app.eatezy.data.napDefaults
 import app.eatezy.data.nearest
 import app.eatezy.data.nightOf
-import app.eatezy.data.nightToLog
+import app.eatezy.data.openNap
 import app.eatezy.data.sleepState
+import app.eatezy.data.sleepToLog
 import app.eatezy.data.startingNight
 import app.eatezy.data.sleepValidationError
 import app.eatezy.data.usualBed
@@ -332,7 +333,8 @@ fun BedDialog(
  * the dialog says so.
  * [nightOn] is given when logging ("+ Log") rather than editing one entry: the dialog then shows the
  * night already logged for the chosen day, with its own times, and saving corrects that night. The
- * usual times are only offered for a day without one. A nap logged there is always a new sleep.
+ * usual times are only offered for a day without one. A nap logged there is a new sleep, unless
+ * [napGoing] is a nap started earlier and not finished yet: then logging finishes that one.
  * [tonight] is the morning of the night about to begin: its bedtime starts at the current time, not
  * at the usual one, and its wake-up is left open. An earlier bedtime can still be picked.
  */
@@ -349,6 +351,7 @@ fun SleepEditDialog(
     logged: Set<LocalDate> = emptySet(),
     nightOn: ((LocalDate) -> SleepEntry?)? = null,
     tonight: LocalDate? = null,
+    napGoing: SleepEntry? = null,
 ) {
     val clock = now()
     val today = clock.toLocalDate()
@@ -370,6 +373,7 @@ fun SleepEditDialog(
         mutableStateOf(if (entry != null) entry.wake else newWake(startDay))
     }
     var bedEdited by remember { mutableStateOf(false) }
+    var wakeEdited by remember { mutableStateOf(false) }
     // Any time set by hand: it is kept when moving to a day that has no night yet.
     var edited by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<String?>(null) }
@@ -394,13 +398,25 @@ fun SleepEditDialog(
         edited = false
     }
 
+    fun loadNap(there: SleepEntry) {
+        base = there
+        morning = there.date
+        bedAt = there.bed
+        wakeAt = there.wake
+        bedEdited = false
+        wakeEdited = false
+        edited = false
+    }
+
     // Night <-> nap starts over with the times that fit the other kind.
     fun setKind(toNap: Boolean) {
         if (toNap == nap) return
         nap = toNap
         bedEdited = false
+        wakeEdited = false
         edited = false
         if (toNap) {
+            if (nightOn != null && napGoing != null) return loadNap(napGoing)
             // Logging a nap must not overwrite the night that was on screen.
             if (nightOn != null) base = null
             // The coming night belongs to tomorrow; a nap cannot.
@@ -427,11 +443,16 @@ fun SleepEditDialog(
             if (!edited || nightOn(d) != null) return loadNight(d)
             base = null
         }
+        if (nightOn != null && nap && napGoing != null) {
+            // Only its own day finishes the nap still going; on any other day the nap is a new one.
+            if (d == napGoing.date) return loadNap(napGoing)
+            base = null
+        }
         bedAt = bedAt?.plusDays(delta)
         val shifted = wakeAt?.plusDays(delta)
         wakeAt = when {
             shifted != null && !shifted.isAfter(clock) -> shifted
-            d.isBefore(today) -> d.atTime(wakeClock)
+            d.isBefore(today) -> if (nap) bedAt?.plusMinutes(40) else d.atTime(wakeClock)
             else -> null
         }
     }
@@ -473,7 +494,7 @@ fun SleepEditDialog(
                     if (wakeAt != null) Text(
                         t("Clear wake-up", "Убрать подъём"),
                         style = T.small.copy(color = C.accent),
-                        modifier = Modifier.clickable { wakeAt = null; edited = true }.padding(top = S.s6),
+                        modifier = Modifier.clickable { wakeAt = null; wakeEdited = true; edited = true }.padding(top = S.s6),
                     )
                 }
                 if (bedAt != null && wakeAt != null) Duration.between(bedAt, wakeAt).toMinutes().takeIf { it > 0 }?.let {
@@ -499,11 +520,18 @@ fun SleepEditDialog(
     )
     when (picking) {
         "bed" -> TimeDialog(t("Went to bed", "Лёг спать"), bedAt?.toLocalTime() ?: bedClock, { picking = null }) {
-            bedAt = if (nap) morning.atTime(it) else bedOnMorning(morning, it)
+            val at = if (nap) morning.atTime(it) else bedOnMorning(morning, it)
+            bedAt = at
+            // Lying down for a nap now or in a few minutes: the suggested wake-up no longer applies.
+            if (nap && base == null && !wakeEdited && wakeAt?.isAfter(at) == false) wakeAt = null
             bedEdited = true; edited = true; picking = null
         }
-        "wake" -> TimeDialog(t("Woke up", "Проснулся"), wakeAt?.toLocalTime() ?: wakeClock, { picking = null }) {
-            wakeAt = morning.atTime(it); edited = true; picking = null
+        "wake" -> TimeDialog(t("Woke up", "Проснулся"), wakeAt?.toLocalTime() ?: if (nap) clock.toLocalTime() else wakeClock, { picking = null }) {
+            val at = morning.atTime(it)
+            // A nap still going past midnight ends on the next day.
+            val next = at.plusDays(1)
+            wakeAt = if (nap && bedAt?.isBefore(at) == false && !next.isAfter(clock)) next else at
+            wakeEdited = true; edited = true; picking = null
         }
     }
     if (confirmDelete) AlertDialog(
@@ -722,10 +750,10 @@ fun SleepPanel(days: Int) {
     val usual = usualBed(nights)
     val finishedDays = nights.filter { it.isMain && it.wake != null }.map { it.date }.toSet()
     if (adding) {
-        // The night still going, or the one already logged for that day, with its own times: logging
+        // The nap or night still going, or the night already logged for that day, with its own times: logging
         // again corrects it. The usual times are only a start for a night that is not logged yet.
         SleepEditDialog(
-            nightToLog(nights, clock), usual,
+            sleepToLog(nights, clock), usual,
             onDismiss = { adding = false },
             onDelete = null,
             onSave = { e -> adding = false; scope.launch { runCatching { repo.saveSleep(e) } } },
@@ -733,6 +761,7 @@ fun SleepPanel(days: Int) {
             usualWakeT = usualWake(nights),
             nightOn = { d -> nightOf(nights, d) },
             tonight = startingNight(nights, clock),
+            napGoing = openNap(nights, clock),
         )
     }
     editing?.let { e ->

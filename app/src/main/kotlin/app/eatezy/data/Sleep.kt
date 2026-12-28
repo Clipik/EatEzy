@@ -146,6 +146,25 @@ fun nightOf(nights: List<SleepEntry>, day: LocalDate): SleepEntry? {
 fun nightToLog(nights: List<SleepEntry>, now: LocalDateTime = LocalDateTime.now()): SleepEntry? =
     nights.firstOrNull { it.isMain && it.wake == null && isFresh(it, now) } ?: nightOf(nights, defaultLogDay(nights, now))
 
+/** The newest nap that was started but not finished yet, while it can still be finished as one. */
+fun openNap(nights: List<SleepEntry>, now: LocalDateTime = LocalDateTime.now()): SleepEntry? =
+    nights.filter { e ->
+        !e.isMain && e.wake == null && e.bed != null &&
+            Duration.between(e.bed, now).toMinutes() in -MAX_BED_AHEAD_MINUTES..MAX_NAP_MINUTES
+    }.maxByOrNull { it.bed!! }
+
+/**
+ * What "Log sleep" opens with: a nap still going (logging finishes it), else [nightToLog]. At
+ * bedtime, or when a later night is still going, a nap left open does not get in the way.
+ */
+fun sleepToLog(nights: List<SleepEntry>, now: LocalDateTime = LocalDateTime.now()): SleepEntry? {
+    val night = nightToLog(nights, now)
+    val nap = openNap(nights, now) ?: return night
+    if (startingNight(nights, now) != null) return night
+    val nightIsLater = night != null && night.wake == null && night.bed?.isAfter(nap.bed) == true
+    return if (nightIsLater) night else nap
+}
+
 /** Evening reminder: 30 min before the usual bedtime once 3 nights are logged, else 22:30. */
 fun eveningReminder(nights: List<SleepEntry>): LocalTime =
     usualBed(nights)?.takeIf { completeNights(nights) >= 3 }?.minusMinutes(30) ?: LocalTime.of(22, 30)
@@ -200,13 +219,14 @@ fun bedButtonShown(nights: List<SleepEntry>, now: LocalDateTime = LocalDateTime.
     return lastSleepDay(nights, now) != now.toLocalDate()
 }
 
-const val MAX_NAP_MINUTES = 4 * 60L
+/** Generous on purpose: after a short night a daytime sleep easily takes 4-6 hours. */
+const val MAX_NAP_MINUTES = 12 * 60L
 
 /**
  * Why a sleep cannot be saved, or null when it can. Checked in the repository (and mirrored by the
  * dialogs), so no caller can store a wake-up before its bedtime, a night of 30 hours, or a time
  * from the future. A nap may be at most [MAX_NAP_MINUTES]; a night at most [MAX_NIGHT_HOURS].
- * An open main night may start up to [MAX_BED_AHEAD_MINUTES] ahead of the clock ("going to bed in
+ * An open sleep, night or nap, may start up to [MAX_BED_AHEAD_MINUTES] ahead of the clock ("going to bed in
  * 15 minutes"); everything else must be in the past.
  */
 fun sleepValidationError(e: SleepEntry, now: LocalDateTime = LocalDateTime.now()): String? {
@@ -214,7 +234,7 @@ fun sleepValidationError(e: SleepEntry, now: LocalDateTime = LocalDateTime.now()
     val wake = e.wake
     if (bed == null && wake == null) return "empty"
     if (bed != null && bed.isAfter(now)) {
-        if (wake != null || !e.isMain) return "bed in the future"
+        if (wake != null) return "bed in the future"
         if (bed.isAfter(now.plusMinutes(MAX_BED_AHEAD_MINUTES))) return "bed too far"
     }
     if (wake != null && wake.isAfter(now)) return "wake in the future"
