@@ -91,4 +91,23 @@ class SleepLogDialogTest {
         rule.onNodeWithText("Night").performClick()
         assertTrue(shown("03:20") && shown("11:45"))
     }
+
+    @Test fun aNapStillGoingIsFinishedNotDuplicated() {
+        val going = SleepEntry(id = "going", bed = LocalDateTime.now().minusMinutes(1), wake = null, kind = "nap")
+        rule.setContent {
+            SleepEditDialog(
+                going, LocalTime.of(1, 30), onDismiss = {}, onDelete = null, onSave = { saved = it },
+                lastDay = day, usualWakeT = LocalTime.of(9, 30), nightOn = { nightOf(listOf(late, before), it) }, napGoing = going,
+            )
+        }
+        // Through the night and through another day: still the same nap.
+        rule.onNodeWithText("Night").performClick()
+        rule.onNodeWithText("Nap").performClick()
+        desc("Earlier day")
+        save()
+        assertNotEquals("going", saved!!.id)
+        desc("Later day")
+        save()
+        assertEquals(going, saved)
+    }
 }

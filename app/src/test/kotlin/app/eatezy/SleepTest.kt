@@ -139,14 +139,10 @@ class SleepTest {
                 LocalDateTime.of(2026, 11, 28, 12, 0),
             ),
         )
-        // A 6-hour daytime sleep is not a nap: too long for the 4 h nap cap.
-        assertEquals(
-            "too long",
-            sleepValidationError(
-                SleepEntry(bed = LocalDateTime.of(2026, 11, 28, 10, 0), wake = LocalDateTime.of(2026, 11, 28, 16, 0), kind = "nap"),
-                now,
-            ),
-        )
+        // A long nap is still a nap (14:50 -> 19:19 used to be refused); half a day and more is not.
+        val nap = SleepEntry(bed = LocalDateTime.of(2026, 11, 28, 14, 50), wake = LocalDateTime.of(2026, 11, 28, 19, 19), kind = "nap")
+        assertNull(sleepValidationError(nap, LocalDateTime.of(2026, 11, 28, 19, 19)))
+        assertEquals("too long", sleepValidationError(nap.copy(bed = LocalDateTime.of(2026, 11, 28, 7, 0)), LocalDateTime.of(2026, 11, 28, 19, 19)))
     }
 
     @Test fun sleepStateFollowsTheLog() {
@@ -190,7 +186,7 @@ class SleepTest {
         // Once the bedtime has come it is an ordinary open night ("asleep since ...").
         assertFalse(app.eatezy.data.isUpcoming(soon, now.plusMinutes(15)))
         assertTrue(app.eatezy.data.isFresh(soon, now.plusHours(1)))
-        // Too far ahead is refused, and a finished sleep or a nap cannot start in the future.
+        // Too far ahead is refused, and a finished sleep cannot start in the future.
         assertEquals(
             "bed too far",
             sleepValidationError(SleepEntry(bed = now.plusMinutes(app.eatezy.data.MAX_BED_AHEAD_MINUTES + 1), wake = null, kind = "night"), now),
@@ -199,10 +195,8 @@ class SleepTest {
             "bed in the future",
             sleepValidationError(SleepEntry(bed = now.plusMinutes(15), wake = now.plusHours(8), kind = "night"), now),
         )
-        assertEquals(
-            "bed in the future",
-            sleepValidationError(SleepEntry(bed = now.plusMinutes(15), wake = null, kind = "nap"), now),
-        )
+        // A nap may be planned the same way.
+        assertNull(sleepValidationError(SleepEntry(bed = now.plusMinutes(2), wake = null, kind = "nap"), now))
         // A nap start is not an open night on the home screen.
         assertFalse(app.eatezy.data.isFresh(SleepEntry(bed = now.plusMinutes(15), wake = null, kind = "nap"), now))
     }
@@ -275,6 +269,20 @@ class SleepTest {
         assertEquals(open, app.eatezy.data.nightToLog(all + open, LocalDateTime.of(2026, 11, 30, 11, 0)))
         assertEquals(sat, app.eatezy.data.nightOf(all, LocalDate.of(2026, 11, 28)))
         assertNull(app.eatezy.data.nightOf(all, LocalDate.of(2026, 11, 27)))
+    }
+
+    @Test fun logSleepFinishesTheNapStillGoing() {
+        val n = night(28, "01:30", "10:00")
+        val nap = SleepEntry(bed = LocalDateTime.of(2026, 11, 28, 14, 50), wake = null, kind = "nap")
+        fun at(day: Int, h: Int, m: Int) = LocalDateTime.of(2026, 11, day, h, m)
+        // Planned two minutes ahead, going, and hours later.
+        for (now in listOf(at(28, 14, 48), at(28, 15, 30), at(28, 19, 19))) assertEquals(nap, app.eatezy.data.sleepToLog(listOf(nap, n), now))
+        // Finished: logging opens the night again.
+        assertEquals(n, app.eatezy.data.sleepToLog(listOf(nap.copy(wake = at(28, 19, 19)), n), at(28, 19, 30)))
+        // Forgotten: it does not get in the way of the coming night, nor of one already going.
+        assertNull(app.eatezy.data.sleepToLog(listOf(nap, n), at(29, 1, 0)))
+        val open = SleepEntry(bed = at(28, 23, 0), wake = null, kind = "night")
+        assertEquals(open, app.eatezy.data.sleepToLog(listOf(open, nap, n), at(29, 1, 0)))
     }
 
     @Test fun atBedtimeLoggingStartsTheComingNight() {
