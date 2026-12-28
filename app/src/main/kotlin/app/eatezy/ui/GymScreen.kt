@@ -446,36 +446,55 @@ private fun WorkoutScreen() {
         LaunchedEffect(Unit) { nav.back() }
         return
     }
-    // A slot opened by hand with "back" (to add a set or fix one); null follows the plan.
+    // A slot opened by hand: with "back" (to add a set or fix one) or just added; null follows the plan.
     var shown by rememberSaveable(w.id) { mutableStateOf<Int?>(null) }
     val sets = d.setsByWorkout[w.id].orEmpty().sortedBy { it.idx }
     val idx = currentSlot(w, sets)
     val open = shown?.takeIf { it in w.plan.indices && it != idx }
     // Once the plan reaches the opened slot, the plan leads again: the slot must not stay pinned after it is done.
-    LaunchedEffect(shown, idx) { if (shown != null && open == null) shown = null }
+    // A slot just added may not be in the plan yet; it stays opened until the plan with it arrives.
+    LaunchedEffect(shown, idx) { if (shown != null && shown == idx) shown = null }
+    var adding by remember { mutableStateOf(false) }
+    val addSheet: @Composable () -> Unit = {
+        if (adding) PickSheet(d, t("Add exercise", "Добавить упражнение"), onClose = { adding = false }) { id ->
+            // Closed at once, so a second tap does not add it twice.
+            if (adding) {
+                adding = false
+                scope.launch { repo.gym.addExercise(w.id, id)?.let { shown = it; finishing = false } }
+            }
+        }
+    }
     BackHandler { if (finishing) finishing = false else nav.back() }
     if (finishing || (idx == null && open == null)) {
-        FinishScreen(w, sets, d, onBack = if (idx != null) ({ finishing = false }) else ({ shown = w.plan.lastIndex })) { note ->
-            scope.launch { repo.gym.finish(w, note); nav.back() }
+        Box(Modifier.fillMaxSize()) {
+            FinishScreen(w, sets, d, onBack = if (idx != null) ({ finishing = false }) else ({ shown = w.plan.lastIndex }), onAdd = { adding = true }) { note ->
+                scope.launch { repo.gym.finish(w, note); nav.back() }
+            }
+            addSheet()
         }
         return
     }
     val index = open ?: idx!!
-    SetScreen(
-        w, index, sets, d,
-        onFinish = { finishing = true },
-        onPrev = if (index > 0) ({
-            val target = index - 1
-            val item = w.plan[target]
-            if (item.skipped) scope.launch { repo.gym.save(w.copy(plan = w.plan.toMutableList().also { it[target] = item.copy(skipped = false) })) }
-            shown = target
-        }) else null,
-        onNext = if (open != null) ({ shown = null }) else null,
-    )
+    Box(Modifier.fillMaxSize()) {
+        SetScreen(
+            w, index, sets, d,
+            onFinish = { finishing = true },
+            onAdd = { adding = true },
+            // An added exercise is ahead of the plan: "back" returns to where the plan is.
+            onPrev = if (idx != null && index > idx) ({ shown = null }) else if (index > 0) ({
+                val target = index - 1
+                val item = w.plan[target]
+                if (item.skipped) scope.launch { repo.gym.save(w.copy(plan = w.plan.toMutableList().also { it[target] = item.copy(skipped = false) })) }
+                shown = target
+            }) else null,
+            onNext = if (open != null) ({ shown = null }) else null,
+        )
+        addSheet()
+    }
 }
 
 @Composable
-private fun SetScreen(w: Workout, index: Int, sets: List<GymSet>, d: GymData, onFinish: () -> Unit, onPrev: (() -> Unit)?, onNext: (() -> Unit)?) {
+private fun SetScreen(w: Workout, index: Int, sets: List<GymSet>, d: GymData, onFinish: () -> Unit, onAdd: () -> Unit, onPrev: (() -> Unit)?, onNext: (() -> Unit)?) {
     val repo = LocalRepo.current
     val scope = rememberCoroutineScope()
     val item = w.plan[index]
@@ -513,6 +532,7 @@ private fun SetScreen(w: Workout, index: Int, sets: List<GymSet>, d: GymData, on
                     modifier = Modifier.weight(1f).clickable { if (item.options.size > 1) sheet = "variant" },
                 )
                 RoundIcon(Lucide.RefreshCw, t("Replace", "Заменить"), size = S.s36, bg = Color.Transparent, tint = C.text2) { sheet = "replace" }
+                RoundIcon(Lucide.Plus, t("Add exercise", "Добавить упражнение"), size = S.s36, bg = Color.Transparent, tint = C.text2, onClick = onAdd)
             }
             Text(
                 listOf(ex.note, item.label, "${index + 1} / ${w.plan.size}").filter { it.isNotBlank() }.joinToString(" · "),
@@ -683,7 +703,7 @@ private fun TodaySheet(done: List<GymSet>, onClose: () -> Unit, onDelete: (Strin
 }
 
 @Composable
-private fun FinishScreen(w: Workout, sets: List<GymSet>, d: GymData, onBack: (() -> Unit)?, onDone: (String) -> Unit) {
+private fun FinishScreen(w: Workout, sets: List<GymSet>, d: GymData, onBack: (() -> Unit)?, onAdd: () -> Unit, onDone: (String) -> Unit) {
     var note by rememberSaveable { mutableStateOf(w.note) }
     val times = sets.mapNotNull { it.at }
     val dur = if (times.isNotEmpty()) ((times.max() - (w.start ?: times.min())) / 1000) else 0L
@@ -711,6 +731,7 @@ private fun FinishScreen(w: Workout, sets: List<GymSet>, d: GymData, onBack: (()
                     val notes = l.mapIndexedNotNull { i, s -> s.note.takeIf { it.isNotBlank() }?.let { t("set ${i + 1}: ", "${i + 1}-й: ") + it } }
                     if (notes.isNotEmpty()) Text(notes.joinToString("; "), style = T.small.copy(color = C.text3))
                 }
+                ListRow(t("Add exercise", "Добавить упражнение"), Lucide.Plus, chevron = false, onClick = onAdd)
             }
             Spacer(Modifier.height(S.s12))
             Field(note, { note = it }, Modifier.fillMaxWidth(), placeholder = t("Note for the workout", "Заметка к тренировке"), singleLine = false)

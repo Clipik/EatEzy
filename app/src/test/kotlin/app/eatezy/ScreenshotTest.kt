@@ -130,10 +130,18 @@ class ScreenshotTest {
     }
 
 
+    /** Without a night for this morning the "Good morning" dialog covers the screens. */
+    private suspend fun logLastNight() {
+        val today = LocalDate.now()
+        val now = java.time.LocalDateTime.now().withSecond(0).withNano(0)
+        repo.saveSleep(app.eatezy.data.SleepEntry(bed = today.minusDays(1).atTime(23, 40), wake = minOf(now, today.atTime(7, 50)), kind = "night"))
+    }
+
     /** Gym tab with the user's notes imported (GYM_NOTES folder) or a small sample, and a workout run through. */
     @Test fun gymScreens() {
         runBlocking {
             repo.settings.update { it.copy(language = "ru", ai = app.eatezy.data.AiConfig()) }
+            logLastNight()
             val dir = System.getenv("GYM_NOTES")?.let(::File)?.takeIf { it.isDirectory }
             val texts = dir?.listFiles { f -> f.extension == "txt" }?.sortedBy { it.name }?.map { it.readText() }
                 ?: listOf(SAMPLE_GYM)
@@ -175,6 +183,51 @@ class ScreenshotTest {
         rule.onAllNodesWithText("Прошлый:", substring = true).onFirst().performScrollTo().performClick()
         rule.waitForIdle()
         shot("26_sup_list")
+    }
+
+    /** An exercise added in the middle of a workout: it opens at once, "back" returns to the plan, sets stay. */
+    @Test fun addExerciseInWorkout() {
+        runBlocking {
+            repo.settings.update { it.copy(language = "ru", ai = app.eatezy.data.AiConfig()) }
+            logLastNight()
+            val g = repo.gym
+            g.clear()
+            listOf("Жим лежа", "Тяга блока", "Шея").forEach { g.saveExercise(app.eatezy.data.Exercise(id = it, name = it)) }
+            val w = g.start(app.eatezy.data.Program(name = "Тренировка А", items = listOf("Жим лежа", "Тяга блока").map { app.eatezy.data.PlanItem(listOf(it)) }))
+            g.logSet(w, 0, "Жим лежа", 80.0, false, 8.0, "")
+        }
+        fun wait(text: String) = rule.waitUntil(5000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle()
+        tap("Зал")
+        wait("Продолжить")
+        tap("Продолжить")
+        wait("Подход 2 из 3")
+        shot("27_workout_add")
+        rule.onNodeWithContentDescription("Добавить упражнение").performClick()
+        wait("Шея")
+        shot("27b_add_sheet")
+        tap("Шея")
+        wait("3 / 3")
+        wait("Подход 1 из 3")
+        shot("27c_added")
+        rule.onNodeWithContentDescription("Предыдущее упражнение").performClick()
+        wait("Подход 2 из 3")
+        wait("1 / 3")
+        tap("Закончить")
+        wait("Готово")
+        shot("27d_finish")
+        // From the last screen too: the new exercise opens after the pick.
+        tap("Добавить упражнение")
+        wait("Поиск или новое")
+        // The last one: the finish screen under the sheet has a note field too.
+        rule.onAllNodes(hasSetTextAction()).onLast().performTextInput("Пресс")
+        wait("Новое: Пресс")
+        tap("Новое: Пресс")
+        wait("4 / 4")
+        shot("27e_added_new")
+        val d = runBlocking { repo.gym.all() }
+        org.junit.Assert.assertEquals(4, d.active!!.plan.size)
+        org.junit.Assert.assertEquals(listOf(0), d.sets.map { it.slot })
     }
 
     /** Sleep logging: the Progress panel, "Log sleep" (night and nap) and the morning dialog. */

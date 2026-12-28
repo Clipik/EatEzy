@@ -137,6 +137,17 @@ class GymRepo(private val context: Context, private val db: Db, private val sett
 
     suspend fun deleteWorkout(id: String) { dao.deleteSetsOf(id); dao.deleteWorkout(id) }
 
+    /**
+     * One more exercise in the workout going on, today only; returns its slot. It goes to the end of the
+     * plan: sets are tied to slot numbers, so nothing already logged moves. As many sets as last time.
+     */
+    suspend fun addExercise(workoutId: String, exerciseId: String): Int? = db.withTransaction {
+        val w = dao.workout(workoutId)?.toModel() ?: return@withTransaction null
+        val last = snapshot().history(exerciseId, exceptWorkout = workoutId).lastOrNull()?.second?.size
+        save(w.copy(plan = w.plan + PlanItem(options = listOf(exerciseId), sets = last?.coerceIn(1, 5) ?: 3)))
+        w.plan.size
+    }
+
     /** Another exercise in slot [index]: today only, or in the program too. */
     suspend fun replace(w: Workout, index: Int, exerciseId: String, forever: Boolean) {
         val item = w.plan.getOrNull(index) ?: return
