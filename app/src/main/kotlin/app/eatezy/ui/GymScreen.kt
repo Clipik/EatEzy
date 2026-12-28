@@ -85,6 +85,7 @@ import app.eatezy.data.formatSetsShort
 import app.eatezy.data.from
 import app.eatezy.data.kg
 import app.eatezy.data.nextProgram
+import app.eatezy.data.repsHint
 import app.eatezy.data.suggest
 import app.eatezy.data.tonnage
 import com.composables.icons.lucide.ArrowDown
@@ -493,6 +494,8 @@ private fun SetScreen(w: Workout, index: Int, sets: List<GymSet>, d: GymData, on
     val kgStart = done.lastOrNull()?.kg ?: sug.kg
     var kgText by remember(ex.id, setNo) { mutableStateOf(kgStart?.kg() ?: "") }
     var repsText by remember(ex.id, setNo) { mutableStateOf("") }
+    // Follows the weight in the field: back from the suggested 40 to 35 means the reps of 35.
+    val repsHint = repsHint(ex, history, all.map { it.second }, done.size, kgText.replace(',', '.').toDoubleOrNull())
     var note by remember(ex.id, setNo) { mutableStateOf("") }
     // One tap is one set: a second tap before the screen moves on is not logged again.
     var logging by remember(ex.id, setNo) { mutableStateOf(false) }
@@ -548,7 +551,7 @@ private fun SetScreen(w: Workout, index: Int, sets: List<GymSet>, d: GymData, on
                 if (ex.load != Load.NONE) {
                     BigField(if (ex.load == Load.BODY) t("Extra, kg", "Доп. вес, кг") else t("Weight, kg", "Вес, кг"), kgText, { kgText = it }, "", Modifier.weight(1f))
                 }
-                BigField(t("Reps", "Повторы"), repsText, { repsText = it }, sug.reps?.kg() ?: "", Modifier.weight(1f))
+                BigField(t("Reps", "Повторы"), repsText, { repsText = it }, repsHint?.kg() ?: "", Modifier.weight(1f))
             }
             Spacer(Modifier.height(S.s12))
             Field(note, { note = it }, Modifier.fillMaxWidth(), placeholder = t("Note", "Заметка"), singleLine = false)
@@ -564,7 +567,7 @@ private fun SetScreen(w: Workout, index: Int, sets: List<GymSet>, d: GymData, on
             PrimaryButton(t("Log", "Записать"), Modifier.fillMaxWidth().padding(bottom = S.s12)) {
                 val kg = kgText.replace(',', '.').toDoubleOrNull()
                 // An empty field means the hint was done as suggested.
-                val reps = repsText.replace(',', '.').toDoubleOrNull() ?: sug.reps
+                val reps = repsText.replace(',', '.').toDoubleOrNull() ?: repsHint
                 // No hint and nothing typed: a set with weight needs its reps.
                 if (reps == null && ex.load != Load.NONE) return@PrimaryButton
                 if (logging) return@PrimaryButton

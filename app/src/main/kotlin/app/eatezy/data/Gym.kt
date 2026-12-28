@@ -189,6 +189,24 @@ private fun suggestOneSide(ex: Exercise, history: List<List<GymSet>>, setIndex: 
     return Suggestion(prev.kg, prev.body, reps)
 }
 
+/**
+ * The rep hint for the weight in the field, which the user may have changed from the suggested one:
+ * one more rep than the last time this set was done with that weight ([history] first, then [all]
+ * sessions). The suggested weight, an empty field and a weight never used in this set keep [suggest]'s reps.
+ */
+fun repsHint(ex: Exercise, history: List<List<GymSet>>, all: List<List<GymSet>>, setIndex: Int, kg: Double?): Double? {
+    val sug = suggest(ex, history, setIndex)
+    if (kg == null && ex.load == Load.WEIGHT) return sug.reps
+    val weight = kg ?: 0.0
+    if (weight == (sug.kg ?: 0.0)) return sug.reps
+    fun lastAt(sessions: List<List<GymSet>>): Double? = sessions.asReversed().firstNotNullOfOrNull { l ->
+        l.sortedBy { it.idx }.getOrNull(setIndex)?.takeIf { (it.kg ?: 0.0) == weight }?.reps
+    }
+    val last = lastAt(history) ?: lastAt(all) ?: return sug.reps
+    // Both arms counted together grow by one rep an arm.
+    return if (alternates(ex)) (floor(last / 2) + 1) * 2 else floor(last) + 1
+}
+
 /** Exercises done before [exerciseId] in one workout's [sets]; all of them when it is not done yet. */
 fun doneBefore(sets: List<GymSet>, exerciseId: String): Set<String> {
     val first = sets.filter { it.exerciseId == exerciseId }.minOfOrNull { it.idx } ?: Int.MAX_VALUE
