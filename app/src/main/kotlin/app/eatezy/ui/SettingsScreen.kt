@@ -59,6 +59,7 @@ import app.eatezy.data.json
 import com.composables.icons.lucide.Apple
 import com.composables.icons.lucide.ArrowDown
 import com.composables.icons.lucide.ArrowUp
+import com.composables.icons.lucide.BookOpen
 import com.composables.icons.lucide.Bot
 import com.composables.icons.lucide.Check
 import com.composables.icons.lucide.Copy
@@ -217,6 +218,7 @@ fun SettingsPage(name: String, p: Prefs) {
         "norms" -> t("Nutrient norms", "Нормы нутриентов")
         "cards" -> t("Home cards", "Карточки на главной")
         "ai" -> t("AI models", "ИИ-модели")
+        "guide" -> t("How to connect AI", "Как подключить ИИ")
         "data" -> t("Import & export", "Импорт и экспорт")
         else -> t("Updates", "Обновления")
     }
@@ -228,6 +230,7 @@ fun SettingsPage(name: String, p: Prefs) {
                 "norms" -> NormsPage(p)
                 "cards" -> CardsPage(p)
                 "ai" -> AiPage(p)
+                "guide" -> AiGuide()
                 "data" -> DataPage()
                 else -> AboutPage()
             }
@@ -343,8 +346,12 @@ private fun CardsPage(p: Prefs) {
 private fun AiPage(p: Prefs) {
     val repo = LocalRepo.current
     val context = LocalContext.current
+    val nav = LocalNav.current
     val scope = rememberCoroutineScope()
 
+    Panel(padding = S.s12) {
+        ListRow(t("How to connect AI", "Как подключить ИИ"), Lucide.BookOpen, subtitle = t("Step by step", "Инструкция по шагам")) { nav.open(Route.Page("guide")) }
+    }
     Text(
         t("Keys stay on this phone. OpenRouter: openrouter.ai/keys · Gemini: aistudio.google.com/apikey",
             "Ключи хранятся только на телефоне. OpenRouter: openrouter.ai/keys · Gemini: aistudio.google.com/apikey"),
@@ -357,7 +364,7 @@ private fun AiPage(p: Prefs) {
             "Один ключ для GPT, Claude и Gemini, оплата в рублях, без подписки. Платный сервис автора EatEzy. Получить ключ →"),
         style = T.small,
         modifier = Modifier
-            .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://decadans.com/?settings=api"))) } }
+            .clickable { openUrl(context, DECADANS_KEYS_URL) }
             .padding(S.s6),
     )
     SectionTitle("OpenRouter")

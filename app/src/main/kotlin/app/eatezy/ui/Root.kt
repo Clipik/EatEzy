@@ -30,6 +30,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -78,6 +79,7 @@ fun AppRoot(repo: Repository) {
     val p = prefs ?: return EatTheme { Box(Modifier.fillMaxSize().background(C.bg)) }
     Lang.current = language(p)
     val nav = remember { Nav() }
+    val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var date by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
 
@@ -103,6 +105,11 @@ fun AppRoot(repo: Repository) {
     EatTheme {
         CompositionLocalProvider(LocalRepo provides repo, LocalNav provides nav) {
             Box(Modifier.fillMaxSize().background(C.bg)) {
+                if (needsStart(p)) {
+                    fun close() = scope.launch { repo.settings.update { it.copy(startSeen = true) } }
+                    StartScreen(onSetUp = { nav.open(Route.Page("ai")); close() }, onSkip = { close() })
+                    return@Box
+                }
                 Box(Modifier.fillMaxSize().statusBarsPadding()) {
                     when (tab) {
                         Tab.HOME -> HomeScreen(p, LocalDate.parse(date)) { date = it.toString() }
@@ -133,7 +140,8 @@ fun AppRoot(repo: Repository) {
                     }
                 }
                 (nav.stack.lastOrNull() as? Route.Edit)?.let { key(it.id) { EditScreen(it.id, p) } }
-                WakePromptHost()
+                // Waits while a settings page is open: it would cover the key field right after the first launch.
+                if (nav.stack.none { it is Route.Page }) WakePromptHost()
             }
         }
     }

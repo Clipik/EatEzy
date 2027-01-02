@@ -12,6 +12,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -28,7 +29,11 @@ import app.eatezy.data.Meal
 import app.eatezy.data.ModelRef
 import app.eatezy.data.EntryStatus
 import app.eatezy.data.toRow
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,9 +62,30 @@ class ScreenshotTest {
 
     private fun tap(text: String) = rule.onAllNodesWithText(text, substring = true).onFirst().performClick()
 
+    private fun waitFor(text: String) =
+        rule.waitUntil(5000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun waitForHome() = rule.waitUntil(5000) { rule.onAllNodesWithTag("home").fetchSemanticsNodes().isNotEmpty() }
+
+    /** Like runBlocking, but the main thread keeps running: the app writes settings on it at launch, and blocking it can wait forever. */
+    private fun <R> offMain(block: suspend CoroutineScope.() -> R): R {
+        val job = CoroutineScope(Dispatchers.IO).async(block = block)
+        rule.waitUntil(10000) { job.isCompleted }
+        @OptIn(ExperimentalCoroutinesApi::class)
+        return job.getCompleted()
+    }
+
+    private fun setPrefs(change: (app.eatezy.data.Prefs) -> app.eatezy.data.Prefs) = offMain { repo.settings.update(change) }
+
+    /** The other tests are about a user who is past the first launch. */
+    @Before fun pastTheStartScreen() {
+        setPrefs { it.copy(startSeen = true) }
+        waitForHome()
+    }
+
     private fun seed() {
         val today = LocalDate.now()
-        runBlocking {
+        offMain {
             repo.settings.update {
                 it.copy(language = "ru", ai = it.ai.copy(openrouterKey = "x", chain = listOf(OR_AUTO_FREE, ModelRef("gemini", "gemini-2.5-flash", "Gemini 2.5 Flash", true))))
             }
@@ -89,6 +115,29 @@ class ScreenshotTest {
         }
     }
 
+    /** First launch: the instruction, then the AI page; once closed it does not come back. */
+    @Test fun startScreen() {
+        setPrefs { app.eatezy.data.Prefs(language = "ru") }
+        waitFor("Вставить ключ")
+        shot("00_start")
+        tap("Вставить ключ")
+        waitFor("Google Gemini")
+        shot("00b_ai")
+        tap("Как подключить ИИ")
+        waitFor("Инструкция с картинками")
+        shot("00c_guide")
+        // Back from the instruction to the AI page, and from there home: the start screen is over.
+        rule.onNodeWithContentDescription("Назад").performClick()
+        waitFor("Google Gemini")
+        rule.onNodeWithContentDescription("Назад").performClick()
+        waitForHome()
+
+        setPrefs { app.eatezy.data.Prefs(language = "ru") }
+        waitFor("Позже")
+        tap("Позже")
+        waitForHome()
+    }
+
     @Test fun addMenu() {
         seed()
         rule.onNodeWithContentDescription("Добавить еду").performClick()
@@ -96,7 +145,7 @@ class ScreenshotTest {
         tap("Повторить")
         shot("02b_repeat")
         // Search over everything ever logged: an old dish is found by a prefix, whatever the case.
-        runBlocking {
+        offMain {
             repo.save(
                 FoodEntry(
                     id = "oats", date = LocalDate.now().minusDays(5), time = LocalTime.of(8, 0), meal = Meal.BREAKFAST,
@@ -139,7 +188,7 @@ class ScreenshotTest {
 
     /** Gym tab with the user's notes imported (GYM_NOTES folder) or a small sample, and a workout run through. */
     @Test fun gymScreens() {
-        runBlocking {
+        offMain {
             repo.settings.update { it.copy(language = "ru", ai = app.eatezy.data.AiConfig()) }
             logLastNight()
             val dir = System.getenv("GYM_NOTES")?.let(::File)?.takeIf { it.isDirectory }
@@ -187,7 +236,7 @@ class ScreenshotTest {
 
     /** An exercise added in the middle of a workout: it opens at once, "back" returns to the plan, sets stay. */
     @Test fun addExerciseInWorkout() {
-        runBlocking {
+        offMain {
             repo.settings.update { it.copy(language = "ru", ai = app.eatezy.data.AiConfig()) }
             logLastNight()
             val g = repo.gym
@@ -225,7 +274,7 @@ class ScreenshotTest {
         tap("Новое: Пресс")
         wait("4 / 4")
         shot("27e_added_new")
-        val d = runBlocking { repo.gym.all() }
+        val d = offMain { repo.gym.all() }
         org.junit.Assert.assertEquals(4, d.active!!.plan.size)
         org.junit.Assert.assertEquals(listOf(0), d.sets.map { it.slot })
     }
@@ -236,7 +285,7 @@ class ScreenshotTest {
         val now = java.time.LocalDateTime.now().withSecond(0).withNano(0)
         // A night ending this morning - or yesterday's morning when 07:50 has not come yet.
         val morning = if (now.toLocalTime() >= LocalTime.of(9, 0)) now.toLocalDate() else now.toLocalDate().minusDays(1)
-        runBlocking {
+        offMain {
             repo.saveSleep(app.eatezy.data.SleepEntry(bed = morning.minusDays(1).atTime(23, 40), wake = morning.atTime(7, 50), kind = "night"))
             repo.saveSleep(app.eatezy.data.SleepEntry(bed = morning.minusDays(1).atTime(0, 20), wake = morning.minusDays(1).atTime(8, 5), kind = "night"))
             repo.saveSleep(app.eatezy.data.SleepEntry(bed = morning.minusDays(1).atTime(15, 20), wake = morning.minusDays(1).atTime(16, 0), kind = "nap"))
@@ -258,13 +307,13 @@ class ScreenshotTest {
         rule.waitForIdle()
         // A bedtime planned 15 minutes ahead: the home row shows it as planned, not "asleep".
         tap("Главная")
-        runBlocking { repo.goToBed(now.plusMinutes(15)) }
+        offMain { repo.goToBed(now.plusMinutes(15)) }
         rule.waitForIdle()
         rule.onNodeWithTag("home").performScrollToNode(androidx.compose.ui.test.hasText("Лягу спать", substring = true))
         rule.waitForIdle()
         shot("33_home_planned")
         // The morning question after a night that was marked "Going to sleep" 7 h 40 min ago.
-        runBlocking {
+        offMain {
             repo.sleepOnce().filter { it.wake == null }.forEach { repo.deleteSleep(it.id) }
             repo.goToBed(now.minusMinutes(7 * 60 + 40))
             repo.askWake()
