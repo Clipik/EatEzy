@@ -116,12 +116,12 @@ class ScreenshotTest {
         }
     }
 
-    /** First launch: the instruction, then the AI page; once closed it does not come back. */
+    /** First launch: one button, or the way to one's own key, the AI page; once closed it does not come back. */
     @Test fun startScreen() {
         setPrefs { app.eatezy.data.Prefs(language = "ru") }
-        waitFor("Вставить ключ")
+        waitFor("У меня есть свой ключ")
         shot("00_start")
-        tap("Вставить ключ")
+        tap("У меня есть свой ключ")
         waitFor("Google Gemini")
         shot("00b_ai")
         tap("Как подключить ИИ")

@@ -183,6 +183,18 @@ class AiClient(
         parseDecadansModels(text)
     }
 
+    /** Trades the one-time code from the site's "Connect" button for a key. */
+    suspend fun connectDecadans(code: String): Connection = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("code", code); put("app", "eatezy") }
+        val req = Request.Builder().url("$decadansBase/v1/connect/exchange").post(body.toString().toRequestBody(JSON_TYPE)).build()
+        http.newCall(req).execute().use { r ->
+            val obj = runCatching { json.parseToJsonElement(r.body?.string().orEmpty()).jsonObject }.getOrNull()
+            // The site explains refusals in words: {"error": "…"}.
+            if (!r.isSuccessful) throw AiException((obj?.get("error") as? JsonPrimitive)?.contentOrNull ?: "HTTP ${r.code}")
+            parseConnection(obj) ?: throw AiException("empty answer")
+        }
+    }
+
     suspend fun geminiModels(key: String): List<ModelRef> = withContext(Dispatchers.IO) {
         if (key.isBlank()) throw AiException("no API key")
         val req = Request.Builder().url("$geminiBase/models?pageSize=1000").header("x-goog-api-key", key).build()
@@ -218,6 +230,25 @@ fun parseOpenrouterModels(text: String): List<ModelRef> {
         ModelRef(OPENROUTER, id, m["name"]?.jsonPrimitive?.contentOrNull ?: id, free, vision = "image" in input)
     }.sortedWith(compareBy({ OR_PROVIDERS.indexOf(it.id.substringBefore('/')) }, { it.name }))
     return listOf(OR_AUTO, OR_AUTO_FREE) + models
+}
+
+/** What the site gives for a code: a key, the model to start with, and how far the balance goes. */
+data class Connection(val key: String, val model: ModelRef, val balance: Int, val records: Int)
+
+/** Used when the site does not name a model: cheap and reads photos. */
+private val DECADANS_DEFAULT = ModelRef(DECADANS, "anthropic/claude-haiku-5.5", "Claude Haiku 5.5")
+
+fun parseConnection(obj: JsonObject?): Connection? {
+    val key = (obj?.get("key") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null
+    val model = obj["model"] as? JsonObject
+    val id = (model?.get("id") as? JsonPrimitive)?.contentOrNull
+    fun int(k: String) = (obj[k] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()?.toInt() ?: 0
+    return Connection(
+        key,
+        if (id == null) DECADANS_DEFAULT else ModelRef(DECADANS, id, (model["name"] as? JsonPrimitive)?.contentOrNull ?: id),
+        balance = int("balance"),
+        records = int("records"),
+    )
 }
 
 /** Cheapest first: naming a dish does not need the smartest model. Routers (`openrouter/…`) are skipped. */

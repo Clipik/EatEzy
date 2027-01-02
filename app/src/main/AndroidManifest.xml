@@ -34,10 +34,18 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- The "Connect" button on decadans.com: eatezy://connect?code=ABCD-EFGH -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="eatezy" android:host="connect" />
             </intent-filter>
             <!-- Health Connect shows this screen as the privacy policy (Android 13 and older). -->
             <intent-filter>

@@ -1,6 +1,7 @@
 package app.eatezy
 
 import app.eatezy.ai.AiClient
+import app.eatezy.ai.Connection
 import app.eatezy.ai.DECADANS
 import app.eatezy.ai.GEMINI
 import app.eatezy.ai.Msg
@@ -242,6 +243,30 @@ class LogicTest {
             val body = request.body.readUtf8()
             assertTrue("anthropic/claude-haiku-5.5" in body && "data:image/jpeg;base64," in body)
         }
+    }
+
+    @Test fun theSitesCodeBecomesAKeyAndAModel() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"key":"fai-9","model":{"id":"anthropic/claude-haiku-5.5","name":"Claude Haiku 5.5"},"balance":150,"records":520}"""))
+            server.enqueue(MockResponse().setResponseCode(410).setBody("""{"error":"Ссылка устарела","code":"connect_code_invalid"}"""))
+            val client = AiClient(decadansBase = server.url("").toString().trimEnd('/'))
+            val c = runBlocking { client.connectDecadans("ABCD-EFGH") }
+            assertEquals(Connection("fai-9", ModelRef(DECADANS, "anthropic/claude-haiku-5.5", "Claude Haiku 5.5"), 150, 520), c)
+            val request = server.takeRequest()
+            assertEquals("/v1/connect/exchange", request.path)
+            assertEquals("""{"code":"ABCD-EFGH","app":"eatezy"}""", request.body.readUtf8())
+            val refused = runCatching { runBlocking { client.connectDecadans("ABCD-EFGH") } }.exceptionOrNull()
+            assertEquals("Ссылка устарела", refused?.message)
+        }
+    }
+
+    @Test fun connectingKeepsTheModelsChosenBefore() {
+        val haiku = ModelRef(DECADANS, "anthropic/claude-haiku-5.5")
+        val gemini = ModelRef(GEMINI, "gemini-2.5-flash")
+        val opus = ModelRef(DECADANS, "anthropic/claude-opus-5.6")
+        assertEquals(listOf(haiku), AiConfig().withDecadans("fai-1", haiku).chain)
+        assertEquals(listOf(haiku, gemini), AiConfig(chain = listOf(gemini)).withDecadans("fai-1", haiku).chain)
+        assertEquals(listOf(opus), AiConfig(decadansKey = "old", chain = listOf(opus)).withDecadans("fai-1", haiku).chain)
     }
 
     @Test fun eachProviderUsesItsOwnKey() {

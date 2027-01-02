@@ -373,6 +373,11 @@ private fun AiPage(p: Prefs) {
         style = T.small, modifier = Modifier.padding(S.s6),
     )
     SectionTitle(providerLabel(DECADANS))
+    if (p.ai.decadansKey.isBlank()) {
+        PrimaryButton(t("Connect in one tap", "Подключить одной кнопкой"), Modifier.fillMaxWidth()) { openConnectPage(context) }
+        Spacer(Modifier.height(S.s6))
+        Text(t("Or paste a key:", "Или вставьте ключ:"), style = T.small, modifier = Modifier.padding(S.s6))
+    }
     KeyField(p.ai.decadansKey, "fai-…") { v -> scope.launch { repo.settings.update { it.copy(ai = it.ai.copy(decadansKey = v.trim())) } } }
     Text(
         t("One key for GPT, Claude and Gemini, paid in rubles, no subscription. A paid service by the author of EatEzy. Get a key →",

@@ -105,9 +105,11 @@ fun AppRoot(repo: Repository) {
     EatTheme {
         CompositionLocalProvider(LocalRepo provides repo, LocalNav provides nav) {
             Box(Modifier.fillMaxSize().background(C.bg)) {
+                val connecting by repo.connect.collectAsState()
                 if (needsStart(p)) {
                     fun close() = scope.launch { repo.settings.update { it.copy(startSeen = true) } }
                     StartScreen(onSetUp = { nav.open(Route.Page("ai")); close() }, onSkip = { close() })
+                    ConnectHost()
                     return@Box
                 }
                 Box(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -140,8 +142,9 @@ fun AppRoot(repo: Repository) {
                     }
                 }
                 (nav.stack.lastOrNull() as? Route.Edit)?.let { key(it.id) { EditScreen(it.id, p) } }
-                // Waits while a settings page is open: it would cover the key field right after the first launch.
-                if (nav.stack.none { it is Route.Page }) WakePromptHost()
+                // One dialog at a time: the question about sleep waits until connecting is over.
+                // It also waits while a settings page is open: it would cover the key field right after the first launch.
+                if (connecting != null) ConnectHost() else if (nav.stack.none { it is Route.Page }) WakePromptHost()
             }
         }
     }

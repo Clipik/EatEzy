@@ -47,27 +47,41 @@ fun needsStart(p: Prefs) = !p.startSeen && p.ai.chain.isEmpty() && p.ai.connecte
 /** First launch: how to connect AI, because photos do not work without it. */
 @Composable
 fun StartScreen(onSetUp: () -> Unit, onSkip: () -> Unit) {
+    val context = LocalContext.current
     BackHandler(onBack = onSkip)
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = S.s24)) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = S.s36, bottom = S.s18)) {
             Text(t("Calories from a photo", "Калории по фото"), style = T.h1)
             Spacer(Modifier.height(S.s6))
             Text(
-                t("Take a photo of your plate and AI fills in calories, protein, fat and carbs. It needs a key, which takes a few steps to set up.",
-                    "Сфотографируйте тарелку, и ИИ сам запишет калории, белки, жиры и углеводы. Для этого нужен ключ. Подключить его можно за несколько шагов."),
+                t("Take a photo of your plate and AI fills in calories, protein, fat and carbs.",
+                    "Сфотографируйте тарелку, и нейросеть сама запишет калории, белки, жиры и углеводы."),
                 style = T.body.copy(color = C.text2),
             )
             Spacer(Modifier.height(S.s24))
-            AiGuide()
+            Text(
+                t("It connects in one tap: the site opens, you sign in and come back here. New accounts get a gift to start with.",
+                    "Она подключается одной кнопкой: откроется сайт, вы войдёте и вернётесь сюда. За новый аккаунт дарим запас на первые записи."),
+                style = T.body.copy(color = C.text2),
+            )
+            Spacer(Modifier.height(S.s12))
+            Text(
+                t("The site is Decadans, a paid service by the author of EatEzy, no subscription.",
+                    "Сайт называется Декаданс. Это платный сервис автора EatEzy, без подписки."),
+                style = T.small,
+            )
         }
-        PrimaryButton(t("Enter the key", "Вставить ключ"), Modifier.fillMaxWidth(), onClick = onSetUp)
+        PrimaryButton(t("Connect AI", "Подключить нейросеть"), Modifier.fillMaxWidth()) { openConnectPage(context) }
+        Box(Modifier.fillMaxWidth().clickable(onClick = onSetUp).padding(S.s12), contentAlignment = Alignment.Center) {
+            Text(t("I have my own key", "У меня есть свой ключ"), style = T.body.copy(color = C.text2))
+        }
         Box(Modifier.fillMaxWidth().clickable(onClick = onSkip).padding(S.s18), contentAlignment = Alignment.Center) {
             Text(t("Later", "Позже"), style = T.bodyBold.copy(color = C.text2))
         }
     }
 }
 
-/** The steps, shown on first launch and from the AI models page. */
+/** The steps by hand, for those who paste a key, shown from the AI models page. */
 @Composable
 fun AiGuide() {
     val context = LocalContext.current
