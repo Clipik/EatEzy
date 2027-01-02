@@ -136,7 +136,7 @@ fun BoxScope.AddMenu(p: Prefs, date: LocalDate, open: Boolean, onToggle: (Boolea
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(S.s12)) {
                 MenuItem(Lucide.Repeat, t("Repeat", "Повторить")) { onToggle(false); repeating = true }
                 Spacer(Modifier.height(S.s6))
-                if (noModel) Text(t("Set up AI first", "Сначала настройте ИИ"), style = T.small.copy(color = C.warn))
+                if (noModel) Text(t("Connect the AI first", "Сначала подключите нейросеть"), style = T.small.copy(color = C.warn))
                 MenuItem(Lucide.Pencil, t("Describe", "Описать")) { needsAi { describing = true } }
                 MenuItem(Lucide.ScanBarcode, t("Barcode", "Штрихкод")) { onToggle(false); nav.open(Route.Scan(date)) }
                 MenuItem(Lucide.Image, t("Gallery", "Галерея")) {

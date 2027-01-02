@@ -40,6 +40,16 @@ const val ERROR_MARK = "⚠️ "
 
 private const val MODEL_TTL_MS = 3L * 24 * 3600 * 1000
 
+sealed interface ConnectState {
+    /** There is a Decadans key already: replace it? */
+    data class Replace(val code: String) : ConnectState
+    data object Busy : ConnectState
+    /** [records] is how many foods the [balance] is enough for, 0 when unknown. */
+    data class Done(val balance: Int, val records: Int) : ConnectState
+    /** [reason] comes from the site; null means there was no connection. */
+    data class Failed(val reason: String?) : ConnectState
+}
+
 class Repository(private val context: Context, val db: Db, val settings: Settings, val health: Health) {
     val ai = AiClient()
     val off = OpenFoodFacts()
@@ -231,6 +241,39 @@ class Repository(private val context: Context, val db: Db, val settings: Setting
         db.sleep().open()?.toEntry()?.takeIf { e -> e.isMain && isFresh(e) }
 
     suspend fun sleepOnce(): List<SleepEntry> = sleepEntries(db.sleep().allOnce())
+
+    // ---------- connecting the AI from the site ----------
+
+    private val _connect = MutableStateFlow<ConnectState?>(null)
+
+    /** The dialog about connecting to Decadans, if any. */
+    val connect: StateFlow<ConnectState?> = _connect
+
+    /** A code came from the site. A key that is already there is replaced only after a yes. */
+    fun offerConnect(code: String) {
+        scope.launch {
+            if (settings.now().ai.decadansKey.isBlank()) connect(code) else _connect.value = ConnectState.Replace(code)
+        }
+    }
+
+    fun confirmConnect(code: String) {
+        scope.launch { connect(code) }
+    }
+
+    fun closeConnect() { _connect.value = null }
+
+    private suspend fun connect(code: String) {
+        _connect.value = ConnectState.Busy
+        _connect.value = try {
+            val c = ai.connectDecadans(code)
+            settings.update { it.copy(ai = it.ai.withDecadans(c.key, c.model)) }
+            ConnectState.Done(c.balance, c.records)
+        } catch (e: AiException) {
+            ConnectState.Failed(e.message)
+        } catch (_: java.io.IOException) {
+            ConnectState.Failed(null)
+        }
+    }
 
     private val _wakePrompt = MutableStateFlow<SleepPrompt?>(null)
 

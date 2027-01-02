@@ -133,7 +133,9 @@ fun AppRoot(repo: Repository) {
                     }
                 }
                 (nav.stack.lastOrNull() as? Route.Edit)?.let { key(it.id) { EditScreen(it.id, p) } }
-                WakePromptHost()
+                // One dialog at a time: the question about sleep waits until connecting is over.
+                val connecting by repo.connect.collectAsState()
+                if (connecting == null) WakePromptHost() else ConnectHost()
             }
         }
     }

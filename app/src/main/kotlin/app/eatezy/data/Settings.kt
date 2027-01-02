@@ -100,6 +100,10 @@ data class AiConfig(
     /** Providers that have a key, in the order the app offers them. */
     val connected: List<String> get() = listOf(DECADANS, OPENROUTER, GEMINI).filter { keyFor(it).isNotBlank() }
 
+    /** Decadans with a key from the site. Models chosen before stay, [model] goes first unless one of Decadans is there. */
+    fun withDecadans(key: String, model: ModelRef): AiConfig =
+        copy(decadansKey = key, chain = if (chain.any { it.provider == DECADANS }) chain else listOf(model) + chain)
+
     /** The config the coach runs with: its own models if set, otherwise the food ones. */
     fun forCoach(): AiConfig = if (coachChain.isEmpty()) this else copy(chain = coachChain)
 }
