@@ -1,8 +1,6 @@
 package app.eatezy.ui
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,13 +21,9 @@ import app.eatezy.data.ConnectState
 private const val CONNECT_PAGE = "https://decadans.com/connect/eatezy"
 
 /** The site's page that signs the user up and sends them back with a code; no keys to copy. */
-fun openConnectPage(context: Context) = openPage(context, "$CONNECT_PAGE?from=app")
+fun openConnectPage(context: Context) = openUrl(context, "$CONNECT_PAGE?from=app")
 
-private fun openTopUp(context: Context) = openPage(context, "$CONNECT_PAGE?from=app&topup=1")
-
-private fun openPage(context: Context, url: String) {
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-}
+private fun openTopUp(context: Context) = openUrl(context, "$CONNECT_PAGE?from=app&topup=1")
 
 /** Shows how connecting from the site goes, over whatever is on the screen. */
 @Composable
