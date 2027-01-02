@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.eatezy.BuildConfig
 import app.eatezy.ai.AiException
+import app.eatezy.ai.DECADANS
 import app.eatezy.ai.GEMINI
 import app.eatezy.ai.Msg
 import app.eatezy.ai.OPENROUTER
@@ -341,12 +342,23 @@ private fun CardsPage(p: Prefs) {
 @Composable
 private fun AiPage(p: Prefs) {
     val repo = LocalRepo.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     Text(
         t("Keys stay on this phone. OpenRouter: openrouter.ai/keys · Gemini: aistudio.google.com/apikey",
             "Ключи хранятся только на телефоне. OpenRouter: openrouter.ai/keys · Gemini: aistudio.google.com/apikey"),
         style = T.small, modifier = Modifier.padding(S.s6),
+    )
+    SectionTitle(providerLabel(DECADANS))
+    KeyField(p.ai.decadansKey, "fai-…") { v -> scope.launch { repo.settings.update { it.copy(ai = it.ai.copy(decadansKey = v.trim())) } } }
+    Text(
+        t("One key for GPT, Claude and Gemini, paid in rubles, no subscription. A paid service by the author of EatEzy. Get a key →",
+            "Один ключ для GPT, Claude и Gemini, оплата в рублях, без подписки. Платный сервис автора EatEzy. Получить ключ →"),
+        style = T.small,
+        modifier = Modifier
+            .clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://decadans.com/?settings=api"))) } }
+            .padding(S.s6),
     )
     SectionTitle("OpenRouter")
     KeyField(p.ai.openrouterKey, "sk-or-…") { v -> scope.launch { repo.settings.update { it.copy(ai = it.ai.copy(openrouterKey = v.trim())) } } }
@@ -366,6 +378,12 @@ private fun AiPage(p: Prefs) {
         empty = t("Same as food recognition. Add a model to give the coach its own.", "Как для распознавания еды. Добавьте модель, чтобы у коуча была своя."),
         needsVision = false,
     ) { change -> scope.launch { repo.settings.update { it.copy(ai = it.ai.copy(coachChain = change(it.ai.coachChain))) } } }
+}
+
+private fun providerLabel(provider: String): String = when (provider) {
+    DECADANS -> t("Decadans", "Декаданс")
+    GEMINI -> "Gemini"
+    else -> "OpenRouter"
 }
 
 /** An ordered list of models with fallbacks: reorder, remove, add, test. */
@@ -389,7 +407,7 @@ private fun ChainEditor(
                 Column(Modifier.weight(1f)) {
                     Text(m.label, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        (if (i == 0) t("Main", "Основная") else t("Fallback $i", "Запасная $i")) + " · " + if (m.provider == GEMINI) "Gemini" else "OpenRouter",
+                        (if (i == 0) t("Main", "Основная") else t("Fallback $i", "Запасная $i")) + " · " + providerLabel(m.provider),
                         style = T.small,
                     )
                 }
@@ -407,16 +425,15 @@ private fun ChainEditor(
         }
         Spacer(Modifier.height(S.s12))
         Row(horizontalArrangement = Arrangement.spacedBy(S.s6)) {
-            PrimaryButton(t("Add model", "Добавить"), Modifier.weight(1f), icon = Lucide.Plus, enabled = p.ai.openrouterKey.isNotBlank() || p.ai.geminiKey.isNotBlank()) { picker = true }
+            PrimaryButton(t("Add model", "Добавить"), Modifier.weight(1f), icon = Lucide.Plus, enabled = p.ai.connected.isNotEmpty()) { picker = true }
             if (chain.isNotEmpty()) GhostButton(t("Test", "Проверить"), Modifier.weight(1f), icon = Lucide.Check) {
                 testing = true
                 testResult = emptyList()
                 scope.launch {
                     val out = mutableListOf<String>()
                     for (m in chain) {
-                        val key = if (m.provider == GEMINI) p.ai.geminiKey else p.ai.openrouterKey
                         out += runCatching {
-                            repo.ai.complete(m, key, "Reply with the single word OK.", listOf(Msg(true, "ping")), false, 2000)
+                            repo.ai.complete(m, p.ai.keyFor(m.provider), "Reply with the single word OK.", listOf(Msg(true, "ping")), false, 2000)
                             "✓ ${m.name}"
                         }.getOrElse { "✗ ${m.name}: ${(it as? AiException)?.message ?: it.message}" }
                         testResult = out.toList()
@@ -446,11 +463,12 @@ private fun KeyField(value: String, placeholder: String, onSave: (String) -> Uni
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ModelPicker(p: Prefs, needsVision: Boolean, onDismiss: () -> Unit, onPick: (ModelRef) -> Unit) {
     val repo = LocalRepo.current
     val scope = rememberCoroutineScope()
-    var provider by remember { mutableStateOf(if (p.ai.openrouterKey.isNotBlank()) OPENROUTER else GEMINI) }
+    var provider by remember { mutableStateOf(p.ai.connected.firstOrNull() ?: OPENROUTER) }
     var query by remember { mutableStateOf("") }
     var freeOnly by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
@@ -476,10 +494,10 @@ private fun ModelPicker(p: Prefs, needsVision: Boolean, onDismiss: () -> Unit, o
         },
         text = {
             Column {
-                Row(horizontalArrangement = Arrangement.spacedBy(S.s6)) {
-                    if (p.ai.openrouterKey.isNotBlank()) Chip("OpenRouter", provider == OPENROUTER, { provider = OPENROUTER })
-                    if (p.ai.geminiKey.isNotBlank()) Chip("Gemini", provider == GEMINI, { provider = GEMINI })
-                    Chip("Free", freeOnly, { freeOnly = !freeOnly })
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(S.s6), verticalArrangement = Arrangement.spacedBy(S.s6)) {
+                    for (c in p.ai.connected) Chip(providerLabel(c), provider == c, { provider = c; freeOnly = false })
+                    // Decadans has no free models in its list.
+                    if (provider != DECADANS) Chip("Free", freeOnly, { freeOnly = !freeOnly })
                 }
                 Spacer(Modifier.height(S.s6))
                 Field(query, { query = it }, Modifier.fillMaxWidth(), placeholder = t("Search", "Поиск"))

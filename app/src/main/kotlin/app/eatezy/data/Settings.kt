@@ -5,6 +5,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.eatezy.ai.DECADANS
+import app.eatezy.ai.GEMINI
+import app.eatezy.ai.OPENROUTER
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -62,6 +65,7 @@ data class ModelCache(val fetchedAt: Long = 0, val models: List<ModelRef> = empt
 
 @Serializable
 data class AiConfig(
+    val decadansKey: String = "",
     val openrouterKey: String = "",
     val geminiKey: String = "",
     /** First model is the main one, the rest are tried in order when it fails. Food recognition. */
@@ -69,6 +73,15 @@ data class AiConfig(
     /** Models for the coach chat; empty means the same as [chain]. */
     val coachChain: List<ModelRef> = emptyList(),
 ) {
+    fun keyFor(provider: String): String = when (provider) {
+        DECADANS -> decadansKey
+        GEMINI -> geminiKey
+        else -> openrouterKey
+    }
+
+    /** Providers that have a key, in the order the app offers them. */
+    val connected: List<String> get() = listOf(DECADANS, OPENROUTER, GEMINI).filter { keyFor(it).isNotBlank() }
+
     /** The config the coach runs with: its own models if set, otherwise the food ones. */
     fun forCoach(): AiConfig = if (coachChain.isEmpty()) this else copy(chain = coachChain)
 }

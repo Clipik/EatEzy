@@ -86,8 +86,6 @@ private fun JsonObject.num(k: String) = (this[k] as? JsonPrimitive)?.num()
 private fun JsonPrimitive.num(): Double? =
     contentOrNull?.replace(',', '.')?.let { Regex("""-?\d+(\.\d+)?""").find(it)?.value }?.toDoubleOrNull()
 
-private fun AiConfig.keyFor(ref: ModelRef) = if (ref.provider == GEMINI) geminiKey else openrouterKey
-
 /** Tries the main model, then each fallback; returns the first answer [accept] takes. */
 suspend fun <T> AiClient.withFallbacks(
     cfg: AiConfig,
@@ -101,10 +99,10 @@ suspend fun <T> AiClient.withFallbacks(
     for (ref in cfg.chain) {
         try {
             val answer = try {
-                complete(ref, cfg.keyFor(ref), system, messages, jsonMode)
+                complete(ref, cfg.keyFor(ref.provider), system, messages, jsonMode)
             } catch (_: CutOffException) {
                 // Thinking models can burn the whole budget; one more go with a bigger one.
-                complete(ref, cfg.keyFor(ref), system, messages, jsonMode, maxTokens = 32768)
+                complete(ref, cfg.keyFor(ref.provider), system, messages, jsonMode, maxTokens = 32768)
             }
             return accept(answer)
         } catch (e: Exception) {

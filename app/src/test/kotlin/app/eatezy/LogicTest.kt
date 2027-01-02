@@ -1,19 +1,30 @@
 package app.eatezy
 
+import app.eatezy.ai.AiClient
+import app.eatezy.ai.DECADANS
+import app.eatezy.ai.GEMINI
+import app.eatezy.ai.Msg
+import app.eatezy.ai.OPENROUTER
 import app.eatezy.ai.foodSystemPrompt
 import app.eatezy.ai.parseFoodGuess
 import app.eatezy.ai.parseGeminiModels
+import app.eatezy.ai.parseDecadansModels
 import app.eatezy.ai.parseOpenrouterModels
 import app.eatezy.ai.parseProduct
 import app.eatezy.ai.plausible
+import app.eatezy.data.AiConfig
 import app.eatezy.data.FoodEntry
 import app.eatezy.data.Ingredient
 import app.eatezy.data.Meal
+import app.eatezy.data.ModelRef
 import app.eatezy.data.Nutrients
 import app.eatezy.data.Targets
 import app.eatezy.data.exportDiary
 import app.eatezy.data.importDiary
 import app.eatezy.ui.searchFoods
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -201,6 +212,43 @@ class LogicTest {
         assertFalse(all.first { it.id == "qwen/qwen3-max" }.vision)
         assertTrue(all.first { it.id == "openai/gpt-5-mini" }.vision)
         assertTrue(parseOpenrouterModels(text).first { it.id.startsWith("google") }.free)
+    }
+
+    @Test fun decadansListIsCheapestFirstWithoutRouters() {
+        val text = """{"text":[
+          {"name":"Авто","id":"openrouter/auto-beta","vision":true,"price_per_m":{"in":862.5,"out":4312.5}},
+          {"name":"Claude Opus 5.6","id":"anthropic/claude-opus-5.6","vision":true,"price_per_m":{"in":1150,"out":5750}},
+          {"name":"Claude Haiku 5.5","id":"anthropic/claude-haiku-5.5","vision":true,"price_per_m":{"in":28.75,"out":143.75}},
+          {"name":"Text only","id":"some/text","vision":false,"price_per_m":null}
+        ],"image":[{"name":"Img","id":"some/image"}]}"""
+        val list = parseDecadansModels(text)
+        assertEquals(listOf("anthropic/claude-haiku-5.5", "anthropic/claude-opus-5.6", "some/text"), list.map { it.id })
+        assertTrue(list.all { it.provider == DECADANS && !it.free })
+        assertTrue(list.first().vision)
+        assertFalse(list.last().vision)
+    }
+
+    @Test fun decadansGetsThePhotoAndItsOwnKey() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]}"""))
+            val client = AiClient(decadansBase = server.url("").toString().trimEnd('/'))
+            val answer = runBlocking {
+                client.complete(ModelRef(DECADANS, "anthropic/claude-haiku-5.5"), "fai-1", "s", listOf(Msg(true, "food", listOf(byteArrayOf(1)))), true)
+            }
+            assertEquals("{}", answer)
+            val request = server.takeRequest()
+            assertEquals("/v1/chat/completions", request.path)
+            assertEquals("Bearer fai-1", request.getHeader("Authorization"))
+            val body = request.body.readUtf8()
+            assertTrue("anthropic/claude-haiku-5.5" in body && "data:image/jpeg;base64," in body)
+        }
+    }
+
+    @Test fun eachProviderUsesItsOwnKey() {
+        val cfg = AiConfig(decadansKey = "fai-1", geminiKey = "AIza")
+        assertEquals("fai-1", cfg.keyFor(DECADANS))
+        assertEquals("", cfg.keyFor(OPENROUTER))
+        assertEquals(listOf(DECADANS, GEMINI), cfg.connected)
     }
 
     @Test fun geminiListMarksFree() {
