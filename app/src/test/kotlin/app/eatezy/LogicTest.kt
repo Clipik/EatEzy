@@ -306,7 +306,7 @@ class LogicTest {
         assertEquals(old.goals, p.goals)
         val d = LocalDate.of(2026, 11, 27)
         fun report(x: app.eatezy.data.Prefs) = app.eatezy.data.aiReport(d, d, emptyList(), emptyList(), emptyMap(), x, ru = true, now = d.atTime(20, 0))
-        assertTrue(report(p).contains("Обхваты: талия 84.5 cm, бицепс 36 cm"))
+        assertTrue(report(p).contains("Обхваты: бицепс 36 cm, талия 84.5 cm"))
         assertFalse(report(old).contains("Обхваты"))
         assertEquals(setOf("biceps"), p.profile.withMeasure(waist, 0.0).measures.keys)
     }

@@ -41,6 +41,7 @@ fun aiReport(
     sleep: List<SleepEntry> = emptyList(),
     gym: GymData? = null,
     options: ReportOptions = ReportOptions(),
+    measures: List<MeasureEntry> = emptyList(),
 ): String {
     fun tr(en: String, r: String) = if (ru) r else en
     fun name(key: String) = Nutrients[key]?.let { if (ru) it.ru else it.en } ?: key
@@ -203,6 +204,13 @@ fun aiReport(
             val start = before ?: inPeriod.first()
             appendLine("- " + tr("Weight", "Вес") + ": ${start.kg.fmt(1)} kg (${start.date}) → ${inPeriod.last().kg.fmt(1)} kg (${inPeriod.last().date}), " +
                 tr("change", "изменение") + " ${(inPeriod.last().kg - start.kg).let { (if (it > 0) "+" else "") + it.fmt(1) }} kg")
+        }
+        for ((m, l) in measures.filter { !it.date.isAfter(to) }.sortedBy { it.date }.groupBy { it.measure }.toSortedMap()) {
+            val end = l.last()
+            val start = l.lastOrNull { it.date.isBefore(from) } ?: l.first()
+            if (end.date.isBefore(from) || start == end) continue
+            appendLine("- " + tr(m.en, m.ru) + ": ${start.cm.fmt(1)} cm (${start.date}) → ${end.cm.fmt(1)} cm (${end.date}), " +
+                tr("change", "изменение") + " ${(end.cm - start.cm).let { (if (it > 0) "+" else "") + it.fmt(1) }} cm")
         }
         val top = ok.groupBy { it.name.lowercase() }.values.sortedByDescending { it.size }.filter { it.size > 1 }.take(10)
         if (top.isNotEmpty()) appendLine("- " + tr("Most frequent foods", "Самые частые блюда") + ": " + top.joinToString(", ") { "${it.first().name} ×${it.size}" })

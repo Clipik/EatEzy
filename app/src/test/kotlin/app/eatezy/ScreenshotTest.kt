@@ -293,13 +293,29 @@ class ScreenshotTest {
         tap("Профиль и цели")
         rule.waitUntil(5000) { rule.onAllNodesWithText("Обхваты тела").fetchSemanticsNodes().isNotEmpty() }
         shot("40_measures_empty")
-        // Fields in order: birth year, height, weight, neck, chest, waist...
-        val waist = rule.onAllNodes(hasSetTextAction())[5]
+        // Fields in order: birth year, height, weight, neck, chest, biceps, waist...
+        val waist = rule.onAllNodes(hasSetTextAction())[6]
         waist.performScrollTo().performTextInput("84,5")
         rule.waitUntil(5000) { measures() == mapOf("waist" to 84.5) }
         shot("41_measures_waist")
         waist.performTextClearance()
         rule.waitUntil(5000) { measures().isEmpty() }
+        // Older records are listed in Progress.
+        offMain {
+            val today = LocalDate.now()
+            listOf(40L to 88.0, 20L to 86.5, 0L to 84.5).forEach { (ago, cm) -> repo.db.measures().put(app.eatezy.data.MeasureRow(today.minusDays(ago).toString(), "waist", cm)) }
+            repo.db.measures().put(app.eatezy.data.MeasureRow(today.toString(), "thigh", 57.0))
+        }
+        rule.onNodeWithContentDescription("Назад").performClick()
+        rule.waitForIdle()
+        tap("Прогресс")
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Бедро (ляжка)").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Талия").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Бедро (ляжка)").performScrollTo()
+        // The morning question may have come up before the night was logged.
+        if (rule.onAllNodesWithText("Доброе утро").fetchSemanticsNodes().isNotEmpty()) rule.onNodeWithContentDescription("Закрыть").performClick()
+        shot("42_measures_history")
     }
 
     /** Sleep logging: the Progress panel, "Log sleep" (night and nap) and the morning dialog. */

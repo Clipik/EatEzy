@@ -45,6 +45,13 @@ data class EntryRow(
 @Entity(tableName = "weights", indices = [Index("date")])
 data class WeightRow(@PrimaryKey val id: String, val date: String, val kg: Double)
 
+/** A body measurement in cm; [name] is [Measure.key]. Measuring again on the same day replaces it. */
+@Entity(tableName = "measures", primaryKeys = ["date", "name"])
+data class MeasureRow(val date: String, val name: String, val cm: Double) {
+    /** Null for a measurement this version does not know. */
+    fun toEntry(): MeasureEntry? = Measure.entries.find { it.key == name }?.let { MeasureEntry(LocalDate.parse(date), it, cm) }
+}
+
 @Entity(tableName = "chat")
 data class ChatRow(@PrimaryKey(autoGenerate = true) val id: Long, val fromUser: Boolean, val text: String, val at: Long)
 
@@ -150,6 +157,24 @@ interface WeightDao {
     suspend fun delete(id: String)
 
     @Query("DELETE FROM weights")
+    suspend fun clear()
+}
+
+@Dao
+interface MeasureDao {
+    @Query("SELECT * FROM measures ORDER BY date")
+    fun all(): Flow<List<MeasureRow>>
+
+    @Query("SELECT * FROM measures ORDER BY date")
+    suspend fun allOnce(): List<MeasureRow>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(row: MeasureRow)
+
+    @Query("DELETE FROM measures WHERE date = :date AND name = :name")
+    suspend fun delete(date: String, name: String)
+
+    @Query("DELETE FROM measures")
     suspend fun clear()
 }
 
@@ -286,10 +311,11 @@ interface GymDao {
     @Query("DELETE FROM gym_sup") suspend fun clearSup()
 }
 
-@Database(entities = [EntryRow::class, WeightRow::class, ChatRow::class, SleepRow::class, ExerciseRow::class, WorkoutRow::class, SetRow::class, ProgramRow::class, GymNoteRow::class, SupRow::class], version = 6, exportSchema = false)
+@Database(entities = [EntryRow::class, WeightRow::class, ChatRow::class, SleepRow::class, ExerciseRow::class, WorkoutRow::class, SetRow::class, ProgramRow::class, GymNoteRow::class, SupRow::class, MeasureRow::class], version = 7, exportSchema = false)
 abstract class Db : RoomDatabase() {
     abstract fun entries(): EntryDao
     abstract fun weights(): WeightDao
+    abstract fun measures(): MeasureDao
     abstract fun chat(): ChatDao
     abstract fun sleep(): SleepDao
     abstract fun gym(): GymDao
@@ -337,6 +363,12 @@ abstract class Db : RoomDatabase() {
             }
         }
 
-        fun open(context: Context): Db = Room.databaseBuilder(context, Db::class.java, "eatezy.db").addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6).build()
+        private val V6_7 = object : androidx.room.migration.Migration(6, 7) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `measures` (`date` TEXT NOT NULL, `name` TEXT NOT NULL, `cm` REAL NOT NULL, PRIMARY KEY(`date`, `name`))")
+            }
+        }
+
+        fun open(context: Context): Db = Room.databaseBuilder(context, Db::class.java, "eatezy.db").addMigrations(V1_2, V2_3, V3_4, V4_5, V5_6, V6_7).build()
     }
 }
