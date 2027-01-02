@@ -61,10 +61,10 @@ class ConnectTest {
     }
 
     @Test fun connectsAndOffersATopUp() = MockWebServer().use { server ->
-        server.enqueue(MockResponse().setBody("""{"key":"fai-1","model":{"id":"anthropic/claude-haiku-5.5","name":"Claude Haiku 5.5"},"balance":150,"records":520}"""))
+        server.enqueue(MockResponse().setBody("""{"key":"fai-1","model":{"id":"anthropic/claude-haiku-5.5","name":"Claude Haiku 5.5"},"balance":150,"records":500}"""))
         repo.ai.decadansBase = server.url("").toString().trimEnd('/')
         open("ABCD-EFGH")
-        await("хватит примерно на 520 записей питания")
+        await("Хватит на 500 записей питания")
         shot("connect_done")
         val ai = runBlocking { repo.settings.now().ai }
         assertEquals("fai-1", ai.decadansKey)

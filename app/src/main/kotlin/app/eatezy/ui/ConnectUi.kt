@@ -3,7 +3,6 @@ package app.eatezy.ui
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
@@ -12,10 +11,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.eatezy.data.ConnectState
 
 private const val CONNECT_PAGE = "https://decadans.com/connect/eatezy"
@@ -45,7 +44,7 @@ fun ConnectHost() {
         )
         is ConnectState.Done -> ConnectDialog(
             t("AI is connected", "Нейросеть подключена"), onDismiss = repo::closeConnect,
-            text = connectedText(s.balance, s.records),
+            amount = amountText(s.records), text = connectedText(s.balance),
             action = t("Start", "Начать"), onAction = repo::closeConnect,
             second = t("Top up", "Пополнить баланс"), onSecond = { repo.closeConnect(); openTopUp(context) },
         )
@@ -59,20 +58,26 @@ fun ConnectHost() {
     }
 }
 
-fun connectedText(balance: Int, records: Int): String = when {
-    balance <= 0 -> t("The balance is empty. Top it up to add food by photo.", "На балансе пока пусто. Пополните его, чтобы добавлять еду по фото.")
-    records <= 0 -> t("You have $balance neurons on the balance.", "На балансе нейронов: $balance.")
-    else -> t(
-        "You have $balance neurons on the balance, enough for about $records foods. Photograph your plate and the calories will be counted.",
-        "На балансе нейронов: $balance. Этого хватит примерно на $records записей питания. Сфотографируйте тарелку, и калории посчитаются сами.",
-    )
+/** The one line to read even if the rest is skipped. */
+private fun amountText(records: Int): String? = when {
+    records <= 0 -> null
+    // The site rounds: from ten up the number always ends in 0.
+    records >= 5 -> t("Enough for $records foods", "Хватит на $records записей питания")
+    records == 1 -> t("Enough for 1 food", "Хватит на 1 запись питания")
+    else -> t("Enough for $records foods", "Хватит на $records записи питания")
 }
+
+private fun connectedText(balance: Int): String =
+    if (balance <= 0) t("The balance is empty. Top it up to count calories from photos.", "На балансе пока пусто. Пополните его, чтобы калории считались по фото.")
+    else t("You have $balance neurons on the balance. When they run out, calories will no longer be counted from photos.",
+        "На балансе нейронов: $balance. Когда они закончатся, калории по фото перестанут считаться.")
 
 @Composable
 private fun ConnectDialog(
     title: String,
     onDismiss: () -> Unit,
     text: String? = null,
+    amount: String? = null,
     action: String? = null,
     onAction: () -> Unit = {},
     second: String? = null,
@@ -84,7 +89,8 @@ private fun ConnectDialog(
         containerColor = C.surface,
         title = { Text(title, style = T.h2) },
         text = {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(S.s12)) {
+                if (amount != null) Text(amount, style = T.h1.copy(fontSize = 26.sp, lineHeight = 32.sp))
                 if (text != null) Text(text, style = T.body)
                 content()
             }
