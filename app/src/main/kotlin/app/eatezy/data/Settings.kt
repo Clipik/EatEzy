@@ -17,6 +17,15 @@ import java.time.LocalDate
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+/** Body measurements in cm, kept in [Profile.measures] by [key]. */
+enum class Measure(val key: String, val en: String, val ru: String) {
+    NECK("neck", "Neck", "Шея"),
+    CHEST("chest", "Chest", "Грудь"),
+    WAIST("waist", "Waist", "Талия"),
+    HIPS("hips", "Hips", "Бёдра"),
+    BICEPS("biceps", "Biceps", "Бицепс"),
+}
+
 @Serializable
 data class Profile(
     val male: Boolean = true,
@@ -27,7 +36,16 @@ data class Profile(
     val activity: Double = 1.375,
     /** Kg per week: negative to lose, positive to gain, 0 to keep. */
     val rateKgWeek: Double = -0.5,
-)
+    /** Measured ones only, cm, by [Measure.key]. */
+    val measures: Map<String, Double> = emptyMap(),
+) {
+    /** Sets a measurement; 0 or less forgets it. */
+    fun withMeasure(m: Measure, cm: Double): Profile =
+        copy(measures = if (cm > 0) measures + (m.key to cm) else measures - m.key)
+
+    /** Measurements that are set, in the order the app lists them. */
+    val measured: List<Pair<Measure, Double>> get() = Measure.entries.mapNotNull { m -> measures[m.key]?.let { m to it } }
+}
 
 @Serializable
 data class Targets(

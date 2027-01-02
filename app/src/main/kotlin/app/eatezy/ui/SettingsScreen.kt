@@ -52,6 +52,7 @@ import app.eatezy.ai.OPENROUTER
 import app.eatezy.ai.http
 import app.eatezy.data.ModelRef
 import app.eatezy.data.Nutrients
+import app.eatezy.data.Measure
 import app.eatezy.data.Prefs
 import app.eatezy.data.computeTargets
 import app.eatezy.data.fmt
@@ -252,6 +253,13 @@ private fun ProfilePage(p: Prefs) {
         LabeledNumber(t("Height", "Рост"), pr.heightCm, 0, t("cm", "см")) { v -> upd { it.copy(profile = it.profile.copy(heightCm = v)) } }
         LabeledNumber(t("Weight", "Вес"), pr.weightKg, 1, t("kg", "кг")) { v -> upd { it.copy(profile = it.profile.copy(weightKg = v)) } }
     }
+    SectionTitle(t("Body measurements", "Обхваты тела"))
+    Panel(padding = S.s12) {
+        for (m in Measure.entries) LabeledNumber(t(m.en, m.ru), pr.measures[m.key] ?: 0.0, 1, t("cm", "см"), optional = true) { v ->
+            upd { it.copy(profile = it.profile.withMeasure(m, v)) }
+        }
+        Text(t("Optional. The coach and the AI report see them, daily targets do not change.", "Необязательно. Их видят коуч и отчёт для ИИ, цели на день не меняются."), style = T.small)
+    }
     SectionTitle(t("Activity", "Активность"))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(S.s6), verticalArrangement = Arrangement.spacedBy(S.s6)) {
         for ((v, label) in listOf(
@@ -292,10 +300,10 @@ private fun ProfilePage(p: Prefs) {
 }
 
 @Composable
-private fun LabeledNumber(label: String, value: Double, digits: Int, suffix: String, onValue: (Double) -> Unit) {
+private fun LabeledNumber(label: String, value: Double, digits: Int, suffix: String, optional: Boolean = false, onValue: (Double) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = S.s6)) {
         Text(label, style = T.body, modifier = Modifier.weight(1f))
-        NumberField(value, onValue, Modifier.width(144.dp), digits = digits, suffix = suffix.ifEmpty { null })
+        NumberField(value, onValue, Modifier.width(144.dp), digits = digits, suffix = suffix.ifEmpty { null }, optional = optional)
     }
 }
 

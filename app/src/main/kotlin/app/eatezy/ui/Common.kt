@@ -200,12 +200,14 @@ fun Field(
     }
 }
 
-/** Number input that keeps what the user types and reports parsed values. */
+/** Number input that keeps what the user types and reports parsed values. With [optional], 0 is shown as an empty field and clearing it reports 0. */
 @Composable
-fun NumberField(value: Double, onValue: (Double) -> Unit, modifier: Modifier = Modifier, digits: Int = 1, style: TextStyle = T.body, suffix: String? = null) {
-    var text by remember { mutableStateOf(value.fmt(digits)) }
+fun NumberField(value: Double, onValue: (Double) -> Unit, modifier: Modifier = Modifier, digits: Int = 1, style: TextStyle = T.body, suffix: String? = null, optional: Boolean = false) {
+    fun show(v: Double) = if (optional && v == 0.0) "" else v.fmt(digits)
+    fun parse(s: String) = if (optional && s.isBlank()) 0.0 else s.replace(',', '.').toDoubleOrNull()
+    var text by remember { mutableStateOf(show(value)) }
     LaunchedEffect(value) {
-        if (text.replace(',', '.').toDoubleOrNull() != value) text = value.fmt(digits)
+        if (parse(text) != value) text = show(value)
     }
     Row(
         modifier.clip(RoundedCornerShape(S.radiusSmall)).background(C.surface2).padding(horizontal = S.s12, vertical = S.s12),
@@ -215,7 +217,7 @@ fun NumberField(value: Double, onValue: (Double) -> Unit, modifier: Modifier = M
             text,
             { s ->
                 text = s
-                s.replace(',', '.').toDoubleOrNull()?.let(onValue)
+                parse(s)?.let(onValue)
             },
             textStyle = style.copy(textAlign = TextAlign.End),
             singleLine = true,
