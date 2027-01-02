@@ -113,6 +113,8 @@ data class Prefs(
     /** "system", "ru" or "en". */
     val language: String = "system",
     val healthConnect: Boolean = false,
+    /** The first-launch instruction was closed. */
+    val startSeen: Boolean = false,
     /** Evening "going to sleep?" and morning "when did you wake up?" notifications. */
     val sleepEvening: Boolean = true,
     val sleepMorning: Boolean = true,
