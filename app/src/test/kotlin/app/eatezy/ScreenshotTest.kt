@@ -282,11 +282,11 @@ class ScreenshotTest {
 
     /** Body measurements in the profile: empty until typed, saved, and forgotten when cleared. */
     @Test fun bodyMeasurements() {
-        runBlocking {
+        offMain {
             repo.settings.update { it.copy(language = "ru", ai = app.eatezy.data.AiConfig()) }
             logLastNight()
         }
-        fun measures() = runBlocking { repo.settings.now().profile.measures }
+        fun measures() = offMain { repo.settings.now().profile.measures }
         rule.waitForIdle()
         tap("Настройки")
         rule.waitForIdle()
