@@ -297,6 +297,20 @@ class LogicTest {
         assertEquals(LocalDate.of(2026, 11, 22), app.eatezy.data.Period.WEEK.from(LocalDate.of(2026, 11, 28), null))
     }
 
+    @Test fun measurementsAreOptionalAndReported() {
+        val waist = app.eatezy.data.Measure.WAIST
+        // A profile saved before measurements existed still loads.
+        val old = app.eatezy.data.json.decodeFromString<app.eatezy.data.Prefs>("""{"profile":{"heightCm":180.0,"weightKg":80.0}}""")
+        assertTrue(old.profile.measured.isEmpty())
+        val p = old.copy(profile = old.profile.withMeasure(app.eatezy.data.Measure.BICEPS, 36.0).withMeasure(waist, 84.5))
+        assertEquals(old.goals, p.goals)
+        val d = LocalDate.of(2026, 11, 27)
+        fun report(x: app.eatezy.data.Prefs) = app.eatezy.data.aiReport(d, d, emptyList(), emptyList(), emptyMap(), x, ru = true, now = d.atTime(20, 0))
+        assertTrue(report(p).contains("Обхваты: талия 84.5 cm, бицепс 36 cm"))
+        assertFalse(report(old).contains("Обхваты"))
+        assertEquals(setOf("biceps"), p.profile.withMeasure(waist, 0.0).measures.keys)
+    }
+
     @Test fun repeatSearchIgnoresCaseAndPutsPrefixFirst() {
         fun f(name: String, id: String) = FoodEntry(
             id = id, date = LocalDate.now(), time = LocalTime.NOON, meal = Meal.LUNCH,

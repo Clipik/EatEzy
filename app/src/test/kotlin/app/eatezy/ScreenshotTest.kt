@@ -6,6 +6,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -228,6 +229,28 @@ class ScreenshotTest {
         val d = runBlocking { repo.gym.all() }
         org.junit.Assert.assertEquals(4, d.active!!.plan.size)
         org.junit.Assert.assertEquals(listOf(0), d.sets.map { it.slot })
+    }
+
+    /** Body measurements in the profile: empty until typed, saved, and forgotten when cleared. */
+    @Test fun bodyMeasurements() {
+        runBlocking {
+            repo.settings.update { it.copy(language = "ru", ai = app.eatezy.data.AiConfig()) }
+            logLastNight()
+        }
+        fun measures() = runBlocking { repo.settings.now().profile.measures }
+        rule.waitForIdle()
+        tap("Настройки")
+        rule.waitForIdle()
+        tap("Профиль и цели")
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Обхваты тела").fetchSemanticsNodes().isNotEmpty() }
+        shot("40_measures_empty")
+        // Fields in order: birth year, height, weight, neck, chest, waist...
+        val waist = rule.onAllNodes(hasSetTextAction())[5]
+        waist.performScrollTo().performTextInput("84,5")
+        rule.waitUntil(5000) { measures() == mapOf("waist" to 84.5) }
+        shot("41_measures_waist")
+        waist.performTextClearance()
+        rule.waitUntil(5000) { measures().isEmpty() }
     }
 
     /** Sleep logging: the Progress panel, "Log sleep" (night and nap) and the morning dialog. */

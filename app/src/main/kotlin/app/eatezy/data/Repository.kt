@@ -417,7 +417,7 @@ class Repository(private val context: Context, val db: Db, val settings: Setting
         return """
 You are the nutrition coach inside the EatEzy food diary. Answer in $lang, short and practical, plain text without markdown tables.
 Now: $now (${today.dayOfWeek.name.lowercase()}). Today's numbers are partial until the day is over.
-Profile: ${if (p.male) "male" else "female"}, born ${p.birthYear}, ${p.heightCm.fmt(0)} cm, ${p.weightKg.fmt(1)} kg, activity factor ${p.activity}, goal ${p.rateKgWeek} kg/week.
+Profile: ${if (p.male) "male" else "female"}, born ${p.birthYear}, ${p.heightCm.fmt(0)} cm, ${p.weightKg.fmt(1)} kg, ${p.measured.joinToString("") { (m, cm) -> "${m.en.lowercase()} ${cm.fmt(1)} cm, " }}activity factor ${p.activity}, goal ${p.rateKgWeek} kg/week.
 Daily targets: ${g.kcal.fmt(0)} kcal, protein ${g.protein.fmt(0)} g, carbs ${g.carbs.fmt(0)} g, fat ${g.fat.fmt(0)} g.
 Nutrient targets per day (key names carry the unit): ${nutrientTargets.ifEmpty { "none tracked" }}
 Weight log: ${weights.ifEmpty { "none" }}

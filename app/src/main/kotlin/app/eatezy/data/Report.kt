@@ -134,6 +134,7 @@ fun aiReport(
         appendLine("- " + tr("Age", "Возраст") + ": ${today.year - p.birthYear} (${p.birthYear})")
         appendLine("- " + tr("Height", "Рост") + ": ${p.heightCm.fmt(0)} cm")
         appendLine("- " + tr("Weight in profile", "Вес в профиле") + ": ${p.weightKg.fmt(1)} kg")
+        if (p.measured.isNotEmpty()) appendLine("- " + tr("Body measurements", "Обхваты") + ": " + p.measured.joinToString(", ") { (m, cm) -> tr(m.en, m.ru).lowercase() + " ${cm.fmt(1)} cm" })
         appendLine("- " + tr("Activity factor", "Коэффициент активности") + ": ${p.activity}")
         appendLine("- " + tr("Goal", "Цель") + ": ${p.rateKgWeek} kg/" + tr("week", "нед."))
         appendLine()
