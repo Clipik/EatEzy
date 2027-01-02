@@ -8,9 +8,9 @@ import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import app.eatezy.ai.AiClient
 import app.eatezy.ai.AiException
+import app.eatezy.ai.DECADANS
 import app.eatezy.ai.GEMINI
 import app.eatezy.ai.Msg
-import app.eatezy.ai.OPENROUTER
 import app.eatezy.ai.OpenFoodFacts
 import app.eatezy.ai.Product
 import app.eatezy.ai.recognizeFood
@@ -436,6 +436,7 @@ ${days.ifEmpty { "empty" }}
         val cache = prefs.modelCache[provider]
         if (!force && cache != null && cache.models.isNotEmpty() && System.currentTimeMillis() - cache.fetchedAt < MODEL_TTL_MS) return cache.models
         val models = when (provider) {
+            DECADANS -> ai.decadansModels()
             GEMINI -> ai.geminiModels(prefs.ai.geminiKey)
             else -> ai.openrouterModels(prefs.ai.openrouterKey)
         }
@@ -446,8 +447,7 @@ ${days.ifEmpty { "empty" }}
     fun refreshModelsInBackground() {
         scope.launch {
             val prefs = settings.now()
-            if (prefs.ai.openrouterKey.isNotBlank()) runCatching { refreshModels(OPENROUTER) }
-            if (prefs.ai.geminiKey.isNotBlank()) runCatching { refreshModels(GEMINI) }
+            for (provider in prefs.ai.connected) runCatching { refreshModels(provider) }
             runCatching { syncWeightsFromHealth() }
             runCatching { app.eatezy.SleepReminders.schedule(context, this@Repository) }
             runCatching { backupIfDue() }

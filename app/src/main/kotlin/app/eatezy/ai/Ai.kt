@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit
 
 const val OPENROUTER = "openrouter"
 const val GEMINI = "gemini"
+const val DECADANS = "decadans"
 
 open class AiException(message: String) : Exception(message)
 
@@ -44,11 +45,12 @@ val http: OkHttpClient = OkHttpClient.Builder()
 private val JSON_TYPE = "application/json".toMediaType()
 
 /**
- * Talks to OpenRouter and Gemini. Base URLs are fields so tests can point them at a local server.
+ * Talks to Decadans, OpenRouter and Gemini. Base URLs are fields so tests can point them at a local server.
  */
 class AiClient(
     var openrouterBase: String = "https://openrouter.ai/api/v1",
     var geminiBase: String = "https://generativelanguage.googleapis.com/v1beta",
+    var decadansBase: String = "https://decadans.com",
 ) {
     suspend fun complete(
         ref: ModelRef,
@@ -61,7 +63,9 @@ class AiClient(
         if (key.isBlank()) throw AiException("no API key for ${ref.provider}")
         when (ref.provider) {
             GEMINI -> gemini(ref.id, key, system, messages, jsonMode, maxTokens)
-            else -> openrouter(ref.id, key, system, messages, jsonMode, maxTokens)
+            // Decadans speaks the same chat API as OpenRouter.
+            DECADANS -> openrouter("$decadansBase/v1", ref.id, key, system, messages, jsonMode, maxTokens)
+            else -> openrouter(openrouterBase, ref.id, key, system, messages, jsonMode, maxTokens)
         }
     }
 
@@ -85,7 +89,7 @@ class AiClient(
         }
     }
 
-    private fun openrouter(model: String, key: String, system: String, messages: List<Msg>, jsonMode: Boolean, maxTokens: Int): String {
+    private fun openrouter(base: String, model: String, key: String, system: String, messages: List<Msg>, jsonMode: Boolean, maxTokens: Int): String {
         val body = buildJsonObject {
             put("model", model)
             put("max_tokens", maxTokens)
@@ -112,7 +116,7 @@ class AiClient(
             }
         }
         val obj = post(
-            "$openrouterBase/chat/completions", body,
+            "$base/chat/completions", body,
             mapOf("Authorization" to "Bearer $key", "X-Title" to "EatEzy", "HTTP-Referer" to "https://github.com/Clipik/EatEzy"),
         )
         val choice = obj["choices"]?.jsonArray?.firstOrNull()?.jsonObject ?: throw AiException("empty answer")
@@ -169,6 +173,16 @@ class AiClient(
         parseOpenrouterModels(text)
     }
 
+    /** The public catalogue of the site: unlike `/v1/models` it says which models read photos. Needs no key. */
+    suspend fun decadansModels(): List<ModelRef> = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url("$decadansBase/api/models").build()
+        val text = http.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw AiException("HTTP ${r.code}")
+            r.body?.string().orEmpty()
+        }
+        parseDecadansModels(text)
+    }
+
     suspend fun geminiModels(key: String): List<ModelRef> = withContext(Dispatchers.IO) {
         if (key.isBlank()) throw AiException("no API key")
         val req = Request.Builder().url("$geminiBase/models?pageSize=1000").header("x-goog-api-key", key).build()
@@ -205,6 +219,17 @@ fun parseOpenrouterModels(text: String): List<ModelRef> {
     }.sortedWith(compareBy({ OR_PROVIDERS.indexOf(it.id.substringBefore('/')) }, { it.name }))
     return listOf(OR_AUTO, OR_AUTO_FREE) + models
 }
+
+/** Cheapest first: naming a dish does not need the smartest model. Routers (`openrouter/…`) are skipped. */
+fun parseDecadansModels(text: String): List<ModelRef> =
+    json.parseToJsonElement(text).jsonObject["text"]?.jsonArray.orEmpty().mapNotNull { el ->
+        val m = el.jsonObject
+        val id = m["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        if (id.startsWith("openrouter/")) return@mapNotNull null
+        val price = (m["price_per_m"] as? JsonObject)?.get("out")?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
+        val ref = ModelRef(DECADANS, id, m["name"]?.jsonPrimitive?.contentOrNull ?: id, vision = m["vision"]?.jsonPrimitive?.contentOrNull == "true")
+        ref to (price ?: Double.MAX_VALUE)
+    }.sortedBy { it.second }.map { it.first }
 
 private val GEMINI_SKIP = listOf("embedding", "tts", "image", "live", "audio", "aqa", "learnlm", "robotics", "computer-use", "veo", "imagen", "nano-banana")
 
