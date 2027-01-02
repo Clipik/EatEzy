@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.eatezy.BuildConfig
 import app.eatezy.ai.AiException
 import app.eatezy.ai.DECADANS
@@ -140,7 +141,13 @@ fun SettingsScreen(p: Prefs) {
             Divider()
             val context = androidx.compose.ui.platform.LocalContext.current
             val nights by repo.sleep.collectAsState(initial = emptyList())
-            val notifOffHint = if (app.eatezy.SleepReminders.notificationsAllowed(context))
+            // Checked again on every return to the app: it may have just been changed in system settings.
+            var notifAllowed by remember { mutableStateOf(app.eatezy.SleepReminders.notificationsAllowed(context)) }
+            LifecycleResumeEffect(context) {
+                notifAllowed = app.eatezy.SleepReminders.notificationsAllowed(context)
+                onPauseOrDispose { }
+            }
+            val notifOffHint = if (!notifAllowed)
                 t("Notifications are off for the app, so these will not show. Allow them in system settings.",
                     "Уведомления приложения выключены, поэтому эти напоминания не покажутся. Разрешите их в настройках системы.")
             else null
