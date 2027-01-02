@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -51,10 +52,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import app.eatezy.data.FoodEntry
@@ -280,6 +286,15 @@ private fun DescribeSheet(onClose: () -> Unit, onSend: (String) -> Unit) {
 }
 
 /**
+ * Takes the scroll a list has no room for, so pulling the list past its top does not drag the sheet
+ * around it and close it. The sheet still closes by its handle, its header or a tap outside.
+ */
+private val KeepScrollInList = object : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) = available
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity) = available
+}
+
+/**
  * Foods logged before: search on top, the list right under it, the tabs at the bottom next to the
  * thumb. The list is the whole diary, not a "last N" cut, so anything ever eaten can be found
  * and repeated.
@@ -313,8 +328,11 @@ private fun RepeatSheet(onClose: () -> Unit, onPick: (FoodEntry) -> Unit) {
                 style = T.small, modifier = Modifier.padding(vertical = S.s24),
             )
             // Takes what is left of the sheet with the keyboard open, so the field and the tabs stay put.
-            LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 420.dp)) {
-                items(shown, key = { it.id }) { e -> RelogRow(e) { onPick(e); onClose() } }
+            // Every query and tab starts at the top. No item keys: with them the list stays at the row that
+            // was first before, and better matches that appear above it are out of sight.
+            val scroll = remember(list, query) { LazyListState() }
+            LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 420.dp).nestedScroll(KeepScrollInList), state = scroll) {
+                items(shown) { e -> RelogRow(e) { onPick(e); onClose() } }
             }
             Spacer(Modifier.height(S.s12))
             Row(horizontalArrangement = Arrangement.spacedBy(S.s6)) {
