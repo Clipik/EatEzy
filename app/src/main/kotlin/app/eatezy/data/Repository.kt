@@ -25,6 +25,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import androidx.room.withTransaction
 import okhttp3.MediaType.Companion.toMediaType
@@ -207,6 +210,44 @@ class Repository(private val context: Context, val db: Db, val settings: Setting
     suspend fun deleteWeight(id: String) = db.weights().delete(id)
 
     private suspend fun latestWeight(): Double? = db.weights().allOnce().maxByOrNull { it.date }?.kg
+
+    // ---------- body measurements ----------
+
+    val measures: Flow<List<MeasureEntry>> = db.measures().all().map { rows -> rows.mapNotNull { it.toEntry() } }
+
+    suspend fun measuresOnce(): List<MeasureEntry> = db.measures().allOnce().mapNotNull { it.toEntry() }
+
+    /** Typing saves on every key press: the lock keeps the saves in order. */
+    private val measureLock = Mutex()
+
+    private suspend fun <R> measuring(block: suspend () -> R): R = withContext(NonCancellable) { measureLock.withLock { block() } }
+
+    /** The current value, kept in the history under today. 0 empties the field and drops today's record; older ones stay. */
+    suspend fun setMeasure(m: Measure, cm: Double) = measuring {
+        keepUndatedMeasures()
+        val today = LocalDate.now().toString()
+        if (cm > 0) db.measures().put(MeasureRow(today, m.key, cm)) else db.measures().delete(today, m.key)
+        settings.update { it.copy(profile = it.profile.withMeasure(m, cm)) }
+    }
+
+    /** Deletes one record of the history; the profile goes back to the latest one left. */
+    suspend fun deleteMeasure(e: MeasureEntry) = measuring {
+        keepUndatedMeasures()
+        db.measures().delete(e.date.toString(), e.measure.key)
+        measuresToProfile(setOf(e.measure))
+    }
+
+    private suspend fun measuresToProfile(which: Set<Measure>) {
+        val latest = measuresOnce().associate { it.measure to it.cm }
+        settings.update { p -> p.copy(profile = which.fold(p.profile) { a, m -> a.withMeasure(m, latest[m] ?: 0.0) }) }
+    }
+
+    /** Version 1.0.30 kept only the current values, without a date: they become the first records, on the day it came out. */
+    private suspend fun keepUndatedMeasures() {
+        val have = measuresOnce().map { it.measure }.toSet()
+        val date = minOf(LocalDate.now(), LocalDate.of(2027, 1, 2)).toString()
+        for ((m, cm) in settings.now().profile.measured) if (m !in have) db.measures().put(MeasureRow(date, m.key, cm))
+    }
 
     /** Weights from Health Connect that are not in the app yet. */
     suspend fun syncWeightsFromHealth() {
@@ -413,6 +454,8 @@ class Repository(private val context: Context, val db: Db, val settings: Setting
         val trackedKeys = entries.flatMap { it.nutrients.keys }.toSortedSet()
         val nutrientTargets = trackedKeys.mapNotNull { k -> g.of(k)?.let { "$k ${it.fmt(if (it >= 100) 0 else 1)}" } }.joinToString(", ")
         val weights = db.weights().allOnce().takeLast(10).joinToString(", ") { "${it.date}: ${it.kg}" }
+        val measures = measuresOnce().groupBy { it.measure }.toSortedMap().entries
+            .joinToString("; ") { (m, l) -> "${m.en.lowercase()} " + l.takeLast(6).joinToString(", ") { "${it.date}: ${it.cm.fmt(1)}" } }
         val lang = if (language(prefs) == "ru") "Russian" else "English"
         return """
 You are the nutrition coach inside the EatEzy food diary. Answer in $lang, short and practical, plain text without markdown tables.
@@ -421,6 +464,7 @@ Profile: ${if (p.male) "male" else "female"}, born ${p.birthYear}, ${p.heightCm.
 Daily targets: ${g.kcal.fmt(0)} kcal, protein ${g.protein.fmt(0)} g, carbs ${g.carbs.fmt(0)} g, fat ${g.fat.fmt(0)} g.
 Nutrient targets per day (key names carry the unit): ${nutrientTargets.ifEmpty { "none tracked" }}
 Weight log: ${weights.ifEmpty { "none" }}
+Body measurements log, cm: ${measures.ifEmpty { "none" }}
 Sleep: ${usualBed(allNights)?.let { "usual bedtime ~${it.toString().take(5)}, usual wake-up ~${usualWake(allNights)?.toString()?.take(5)}; per night below (approximate, logged by the user)" } ?: "not logged"}
 Activity: ${if (activity.isEmpty()) "no data (Health Connect off or empty)" else "steps and burned calories from Health Connect, per day below"}
 ${if (unfinished > 0) "Today $unfinished more food(s) are still being recognized or failed; they are not in the numbers.\n" else ""}Diary, last 14 days:
@@ -446,6 +490,7 @@ ${days.ifEmpty { "empty" }}
 
     fun refreshModelsInBackground() {
         scope.launch {
+            runCatching { measuring { keepUndatedMeasures() } }
             val prefs = settings.now()
             for (provider in prefs.ai.connected) runCatching { refreshModels(provider) }
             runCatching { syncWeightsFromHealth() }
@@ -460,6 +505,11 @@ ${days.ifEmpty { "empty" }}
         val data = importDiary(text)
         db.entries().putAll(data.entries.map { it.toRow() })
         data.weights.forEach { db.weights().put(WeightRow(it.id, it.date.toString(), it.kg)) }
+        if (data.measures.isNotEmpty()) measuring {
+            keepUndatedMeasures()
+            data.measures.forEach { db.measures().put(MeasureRow(it.date.toString(), it.measure.key, it.cm)) }
+            measuresToProfile(data.measures.map { it.measure }.toSet())
+        }
         // Sleep goes through the same rules as a manual save: one main night per morning, so a
         // backup from another device cannot duplicate nights; invalid rows are skipped, not stored.
         val now = java.time.LocalDateTime.now()
@@ -491,6 +541,7 @@ ${days.ifEmpty { "empty" }}
                     g.copy(workouts = ws, sets = g.sets.filter { it.workoutId in ids }, notes = g.notes.filter { it.date == null || !it.date.isBefore(from) }, sup = g.sup.filter { !it.date.isBefore(from) })
                 }
             },
+            measuresOnce().filter { from == null || !it.date.isBefore(from) },
         )
     }
 
@@ -506,7 +557,7 @@ ${days.ifEmpty { "empty" }}
             generateSequence(from) { it.plusDays(1) }.takeWhile { !it.isAfter(today) }.associateWith { health.day(it) }
         } else emptyMap()
         val weights = db.weights().allOnce().map { WeightEntry(it.id, LocalDate.parse(it.date), it.kg) }
-        return aiReport(from, today, entries, weights, activity, prefs, language(prefs) == "ru", healthOn = healthOn, sleep = sleepOnce(), gym = gym.all(), options = options)
+        return aiReport(from, today, entries, weights, activity, prefs, language(prefs) == "ru", healthOn = healthOn, sleep = sleepOnce(), gym = gym.all(), options = options, measures = measuresOnce())
     }
 
     /** Sends the whole diary (food, weight, sleep, workouts) as a .json file to the Telegram channel. */
@@ -541,7 +592,7 @@ ${days.ifEmpty { "empty" }}
     }
 
     suspend fun wipe() {
-        db.entries().clear(); db.weights().clear(); db.chat().clear(); db.sleep().clear(); gym.clear()
+        db.entries().clear(); db.weights().clear(); measuring { db.measures().clear(); settings.update { it.copy(profile = it.profile.copy(measures = emptyMap())) } }; db.chat().clear(); db.sleep().clear(); gym.clear()
         File(context.filesDir, "photos").deleteRecursively()
     }
 

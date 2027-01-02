@@ -155,6 +155,9 @@ data class WeightEntry(
     val kg: Double,
 )
 
+/** One body measurement; a day has at most one of each [Measure]. */
+data class MeasureEntry(val date: LocalDate, val measure: Measure, val cm: Double)
+
 data class ChatMessage(
     val id: Long = 0,
     val fromUser: Boolean,

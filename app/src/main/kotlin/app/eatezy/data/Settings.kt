@@ -17,13 +17,15 @@ import java.time.LocalDate
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** Body measurements in cm, kept in [Profile.measures] by [key]. */
+/** Body measurements in cm: the current ones are in [Profile.measures] by [key], every past one in the `measures` table. */
 enum class Measure(val key: String, val en: String, val ru: String) {
     NECK("neck", "Neck", "Шея"),
     CHEST("chest", "Chest", "Грудь"),
-    WAIST("waist", "Waist", "Талия"),
-    HIPS("hips", "Hips", "Бёдра"),
     BICEPS("biceps", "Biceps", "Бицепс"),
+    WAIST("waist", "Waist", "Талия"),
+    HIPS("hips", "Hips (glutes)", "Таз (ягодицы)"),
+    THIGH("thigh", "Thigh", "Бедро (ляжка)"),
+    CALF("calf", "Calf", "Икра"),
 }
 
 @Serializable

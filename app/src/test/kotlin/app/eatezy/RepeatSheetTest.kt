@@ -44,7 +44,7 @@ class RepeatSheetTest {
     private fun open() {
         val repo = ApplicationProvider.getApplicationContext<App>().repository
         runBlocking {
-            repo.settings.update { it.copy(language = "ru") }
+            repo.settings.update { it.copy(language = "ru", startSeen = true) }
             // Without a night for this morning the "Good morning" dialog covers the screen.
             val now = LocalDateTime.now().withSecond(0).withNano(0)
             repo.saveSleep(SleepEntry(bed = now.minusHours(8), wake = now, kind = "night"))

@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import app.eatezy.data.EntryStatus
+import app.eatezy.data.Measure
 import app.eatezy.data.Prefs
 import app.eatezy.data.Totals
 import app.eatezy.data.WeightEntry
@@ -85,6 +86,9 @@ fun ProgressScreen(p: Prefs) {
 
         Spacer(Modifier.height(S.s12))
         WeightPanel(weights, days)
+
+        Spacer(Modifier.height(S.s12))
+        MeasuresPanel()
 
         Spacer(Modifier.height(S.s12))
         SleepPanel(days)
@@ -151,6 +155,53 @@ private fun WeightPanel(weights: List<WeightEntry>, days: Int) {
     if (logging) WeightDialog(weights.lastOrNull()?.kg ?: 70.0, onDismiss = { logging = false }) { date, kg ->
         scope.launch { repo.addWeight(date, kg) }
         logging = false
+    }
+}
+
+/** Every body measurement: the latest value and the change since the first one; a tap opens the chart and the history. */
+@Composable
+private fun MeasuresPanel() {
+    val repo = LocalRepo.current
+    val nav = LocalNav.current
+    val scope = rememberCoroutineScope()
+    val all by repo.measures.collectAsState(initial = emptyList())
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
+    val date = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(t("Body measurements", "Обхваты"), style = T.h2, modifier = Modifier.weight(1f))
+            GhostButton(t("Log", "Записать"), icon = Lucide.Plus) { nav.open(Route.Page("profile")) }
+        }
+        if (all.isEmpty()) Text(t("Nothing measured yet", "Замеров пока нет"), style = T.small, modifier = Modifier.padding(top = S.s6))
+        for (m in Measure.entries) {
+            val list = all.filter { it.measure == m }
+            if (list.isEmpty()) continue
+            val open = opened == m.key
+            val last = list.last()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().clickable { opened = if (open) null else m.key }.padding(vertical = S.s12),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(t(m.en, m.ru), style = T.body)
+                    Text(
+                        if (list.size == 1) last.date.format(date)
+                        else (last.cm - list.first().cm).let { (if (it > 0) "+" else "") + it.fmt(1) } + " " + t("cm since", "см с") + " " + list.first().date.format(date),
+                        style = T.small,
+                    )
+                }
+                Text("${last.cm.fmt(1)} ${t("cm", "см")}", style = T.bodyBold)
+            }
+            if (!open) continue
+            if (list.size >= 2) LineChart(list.map { it.date to it.cm })
+            for (e in list.reversed()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 2.dp)) {
+                Text(e.date.format(date), style = T.body, modifier = Modifier.weight(1f))
+                Text("${e.cm.fmt(1)} ${t("cm", "см")}", style = T.body.copy(color = C.text2))
+                RoundIcon(Lucide.Trash2, t("Delete", "Удалить"), size = S.s36, bg = Color.Transparent, tint = C.text3) {
+                    scope.launch { repo.deleteMeasure(e) }
+                }
+            }
+        }
     }
 }
 

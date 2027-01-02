@@ -266,9 +266,9 @@ private fun ProfilePage(p: Prefs) {
     SectionTitle(t("Body measurements", "Обхваты тела"))
     Panel(padding = S.s12) {
         for (m in Measure.entries) LabeledNumber(t(m.en, m.ru), pr.measures[m.key] ?: 0.0, 1, t("cm", "см"), optional = true) { v ->
-            upd { it.copy(profile = it.profile.withMeasure(m, v)) }
+            scope.launch { repo.setMeasure(m, v) }
         }
-        Text(t("Optional. The coach and the AI report see them, daily targets do not change.", "Необязательно. Их видят коуч и отчёт для ИИ, цели на день не меняются."), style = T.small)
+        Text(t("Optional. Past values stay in Progress with their dates. The coach and the AI report see them, daily targets do not change.", "Необязательно. Прошлые значения с датами остаются в «Прогрессе». Их видят коуч и отчёт для ИИ, цели на день не меняются."), style = T.small)
     }
     SectionTitle(t("Activity", "Активность"))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(S.s6), verticalArrangement = Arrangement.spacedBy(S.s6)) {
@@ -699,7 +699,7 @@ private fun DataPage() {
     if (confirmWipe) AlertDialog(
         onDismissRequest = { confirmWipe = false }, containerColor = C.surface,
         title = { Text(t("Delete everything?", "Удалить всё?"), style = T.h2) },
-        text = { Text(t("Foods, weights, sleep, workouts and chat will be gone. Settings and keys stay.", "Еда, вес, сон, тренировки и чат будут удалены. Настройки и ключи останутся."), style = T.body) },
+        text = { Text(t("Foods, weights, body measurements, sleep, workouts and chat will be gone. Settings and keys stay.", "Еда, вес, обхваты, сон, тренировки и чат будут удалены. Настройки и ключи останутся."), style = T.body) },
         confirmButton = { TextButton({ confirmWipe = false; scope.launch { repo.wipe(); message = t("Deleted", "Удалено") } }) { Text(t("Delete", "Удалить"), color = C.accent) } },
         dismissButton = { TextButton({ confirmWipe = false }) { Text(t("Cancel", "Отмена"), color = C.text) } },
     )

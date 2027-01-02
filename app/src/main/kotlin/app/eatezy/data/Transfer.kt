@@ -22,6 +22,7 @@ data class Imported(
     val targets: Targets?,
     val sleep: List<SleepEntry> = emptyList(),
     val gym: GymData? = null,
+    val measures: List<MeasureEntry> = emptyList(),
 )
 
 /** Gym part of a backup: the database rows as they are. */
@@ -97,6 +98,11 @@ fun importDiary(text: String): Imported {
         val w = el.jsonObject
         WeightEntry(w.str("id") ?: java.util.UUID.randomUUID().toString(), LocalDate.parse(w.str("date") ?: return@mapNotNull null), w.num("kg") ?: return@mapNotNull null)
     }
+    val measures = root["measures"]?.jsonArray.orEmpty().mapNotNull { el ->
+        val m = el.jsonObject
+        val date = runCatching { LocalDate.parse(m.str("date")!!) }.getOrNull() ?: return@mapNotNull null
+        MeasureRow(date.toString(), m.str("name") ?: return@mapNotNull null, m.num("cm")?.takeIf { it > 0 } ?: return@mapNotNull null).toEntry()
+    }
     val sleep = root["sleep"]?.jsonArray.orEmpty().mapNotNull { el ->
         val s = el.jsonObject
         fun dt(k: String) = s.str(k)?.let { runCatching { java.time.LocalDateTime.parse(it) }.getOrNull() }
@@ -108,7 +114,7 @@ fun importDiary(text: String): Imported {
         SleepEntry(s.str("id") ?: java.util.UUID.randomUUID().toString(), bed, wake, s.str("source") ?: "imported", s.str("kind"))
     }
     val gym = root["gym"]?.let { runCatching { json.decodeFromJsonElement(GymBackup.serializer(), it).toData() }.getOrNull() }
-    return Imported(entries, weights, targets, sleep, gym)
+    return Imported(entries, weights, targets, sleep, gym, measures)
 }
 
 private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
@@ -130,7 +136,7 @@ private fun JsonObject.nutrients(): Map<String, Double> {
 private fun r1(v: Double) = Math.round(v * 10) / 10.0
 
 /** Same shape as the Fud AI export so it can be read by either app. */
-fun exportDiary(entries: List<FoodEntry>, weights: List<WeightEntry>, targets: Targets, sleep: List<SleepEntry> = emptyList(), gym: GymData? = null): String {
+fun exportDiary(entries: List<FoodEntry>, weights: List<WeightEntry>, targets: Targets, sleep: List<SleepEntry> = emptyList(), gym: GymData? = null, measures: List<MeasureEntry> = emptyList()): String {
     val days = entries.filter { it.status == EntryStatus.OK }.groupBy { it.date }.toSortedMap()
     val obj = buildJsonObject {
         putJsonObject("export") {
@@ -193,6 +199,9 @@ fun exportDiary(entries: List<FoodEntry>, weights: List<WeightEntry>, targets: T
         }
         putJsonArray("weights") {
             for (w in weights.sortedBy { it.date }) addJsonObject { put("id", w.id); put("date", w.date.toString()); put("kg", w.kg) }
+        }
+        putJsonArray("measures") {
+            for (m in measures.sortedBy { it.date }) addJsonObject { put("date", m.date.toString()); put("name", m.measure.key); put("cm", m.cm) }
         }
         putJsonArray("sleep") {
             for (n in sleep.sortedBy { it.date }) addJsonObject {
