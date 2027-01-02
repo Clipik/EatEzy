@@ -17,6 +17,7 @@ import app.eatezy.data.nextProgram
 import app.eatezy.data.numbersIn
 import app.eatezy.data.parseNotes
 import app.eatezy.data.parseSets
+import app.eatezy.data.repsHint
 import app.eatezy.data.suggest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -138,6 +139,34 @@ class GymTest {
         val h2 = listOf(s(25.0, 36, 24, 18), s(25.0, 30, 22, 20))
         assertEquals(30.0, suggest(ex, h2, 0).kg)
         assertEquals(18.0, suggest(ex, h2, 0).reps)
+    }
+
+    @Test fun repsHintFollowsTheWeight() {
+        fun s(ex: Exercise, kg: Double, vararg reps: Int) = reps.mapIndexed { i, r -> GymSet(workoutId = "w", exerciseId = ex.id, idx = i, kg = kg, reps = r.toDouble()) }
+        // 24 is both arms together, but the name does not say so: 40 × 9 is suggested, the user goes back to 35.
+        val ham = guessExercise("Молоточки с гантелями")
+        val h = listOf(s(ham, 35.0, 24, 20, 20))
+        assertEquals(40.0, suggest(ham, h, 1).kg)
+        assertEquals(9.0, repsHint(ham, h, h, 1, 40.0))
+        assertEquals(25.0, repsHint(ham, h, h, 0, 35.0))
+        assertEquals(21.0, repsHint(ham, h, h, 1, 35.0))
+        // An empty field or a weight never used: the suggestion stays.
+        assertEquals(9.0, repsHint(ham, h, h, 1, null))
+        assertEquals(9.0, repsHint(ham, h, h, 1, 37.5))
+        // A weight from an older session, or from one in another order of exercises.
+        val older = listOf(s(ham, 30.0, 26, 25, 24))
+        assertEquals(26.0, repsHint(ham, older + h, older + h, 1, 30.0))
+        assertEquals(26.0, repsHint(ham, h, older + h, 1, 30.0))
+        // Marked as alternating: one more rep an arm. With the top at 12 an arm the weight stays by itself.
+        val alt = ham.copy(note = "поочерёдно")
+        assertEquals(22.0, repsHint(alt, h, h, 1, 35.0))
+        assertEquals(35.0, suggest(alt.copy(top = 12), h, 0).kg)
+        assertEquals(26.0, suggest(alt.copy(top = 12), h, 0).reps)
+        // Body weight: an empty field is no extra weight.
+        val dips = Exercise(name = "Брусья", load = Load.BODY)
+        val b = listOf(s(dips, 0.0, 9).map { it.copy(kg = null, body = true) }, s(dips, 10.0, 6).map { it.copy(body = true) })
+        assertEquals(7.0, repsHint(dips, b, b, 0, 10.0))
+        assertEquals(10.0, repsHint(dips, b, b, 0, null))
     }
 
     @Test fun comparedWithTheSameOrder() {
